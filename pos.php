@@ -25,7 +25,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['
         exit;
     }
 
-    // Verificar si ya existe esa cédula en este negocio
     $stmt_chk = $conexion->prepare("SELECT id, nombre, telefono FROM clientes WHERE cedula = ? AND id_negocio = ?");
     $stmt_chk->bind_param("si", $cedula, $id_negocio);
     $stmt_chk->execute();
@@ -65,15 +64,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['
     exit;
 }
 
-// Asegurar que la columna imagen exista por si entran primero a pos.php
 $check_img_col = $conexion->query("SHOW COLUMNS FROM productos LIKE 'imagen'");
 if ($check_img_col && $check_img_col->num_rows == 0) {
     $conexion->query("ALTER TABLE productos ADD imagen VARCHAR(255) NULL");
 }
 
 // 3. Consultar las tasas del día (AISLADO POR NEGOCIO)
-$tasa = 1000.00; // Valor por defecto
-$tasa_euro = 1.08; // Valor por defecto
+$tasa = 1000.00;
+$tasa_euro = 1.08;
 
 $stmt_tasa = $conexion->prepare("SELECT tasa_dia, tasa_euro FROM negocios WHERE id = ?");
 $stmt_tasa->bind_param("i", $id_negocio);
@@ -124,9 +122,6 @@ $resultado_productos = $conexion->query($query_productos);
             border-color: #059669;
         }
 
-        /* ========================================================= */
-        /* TARJETAS COMPACTAS PARA QUE QUEPAN MÁS PRODUCTOS          */
-        /* ========================================================= */
         .cuadricula-productos {
             display: grid !important;
             grid-template-columns: repeat(auto-fill, minmax(135px, 1fr)) !important;
@@ -437,7 +432,6 @@ $resultado_productos = $conexion->query($query_productos);
                             </p>
                             
                             <div class="accion-rapida">
-                                <!-- Modo Clásico (por defecto) -->
                                 <div class="control-clasico" style="display: flex; gap: 0.3rem; width: 100%;">
                                     <?php if ($tipo_unidad == 'kg'): ?>
                                         <input type="number" step="0.001" min="0.001" max="<?php echo $stock; ?>" placeholder="0.400" class="input-cantidad" name="cantidad_<?php echo $id; ?>">
@@ -447,7 +441,6 @@ $resultado_productos = $conexion->query($query_productos);
                                     <button type="button" class="btn-agregar">Añadir</button>
                                 </div>
 
-                                <!-- Modo Rápido (+/- directo al carrito) -->
                                 <div class="control-rapido" data-prod-id="<?php echo $id; ?>">
                                     <button type="button" class="btn-stepper btn-stepper-menos" onclick="ajustarCantidadRapida(<?php echo $id; ?>, -1)">−</button>
                                     <input type="number" min="0" max="<?php echo $stock; ?>" step="<?php echo ($tipo_unidad == 'kg') ? '0.1' : '1'; ?>" value="0" class="input-rapido" id="input-rapido-<?php echo $id; ?>" onchange="establecerCantidadRapida(<?php echo $id; ?>, this.value)">
@@ -464,7 +457,6 @@ $resultado_productos = $conexion->query($query_productos);
             </div>
         </section>
 
-        <!-- Contenedor del Ticket Flex -->
         <aside class="panel-factura" style="background: transparent; border: none; padding: 0; box-shadow: none; display: flex; flex-direction: column;">
             
             <div class="tabs-container" id="tabs-ventas">
@@ -671,6 +663,46 @@ $resultado_productos = $conexion->query($query_productos);
                         <input type="text" id="referencia-principal" placeholder="Ingrese los últimos dígitos" class="input-cliente" style="margin-top: 0.5rem; background: white; font-size: 16px;">
                     </div>
 
+                    <!-- PANEL EXCEDENTE / PAGO EQUIVOCADO (PAGO MÓVIL, PUNTO DE VENTA, BIOPAGO) -->
+                    <div id="panel-excedente-digital" style="display: none; margin-top: 0.8rem; background: #fff7ed; padding: 0.85rem; border-radius: 6px; border: 1px dashed #fdba74;">
+                        <label style="display: flex; align-items: center; gap: 8px; font-weight: bold; color: #c2410c; font-size: 0.88rem; cursor: pointer; margin: 0;">
+                            <input type="checkbox" id="chk-excedente-digital" onchange="toggleExcedenteDigital()">
+                            ⚠️ ¿Pagó de más / Devolver excedente?
+                        </label>
+                        <div id="campos-excedente-digital" style="display: none; margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px dashed #fed7aa;">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center;">
+                                <label style="font-size: 0.82rem; font-weight: bold; color: #9a3412;">Monto real pasado (Bs):</label>
+                                <input type="number" step="0.01" id="digital-recibido-bs" oninput="calcularExcedenteDigital()" placeholder="Ej: 1500" style="padding: 0.45rem; text-align: right; font-weight: bold; width: 100%; box-sizing: border-box; border: 1px solid #fb923c; border-radius: 4px;">
+                            </div>
+                            <div style="display: flex; justify-content: space-between; align-items: center; background: #ffedd5; padding: 0.5rem 0.7rem; border-radius: 4px; margin-bottom: 0.6rem;">
+                                <span style="font-size: 0.82rem; font-weight: bold; color: #9a3412;">Excedente a devolver:</span>
+                                <span id="digital-excedente-txt" style="font-weight: bold; color: #dc2626; font-size: 0.95rem;">0,00 Bs ($0.00)</span>
+                            </div>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center;">
+                                <label style="font-size: 0.8rem; font-weight: bold;">Devuelto en Efectivo ($):</label>
+                                <input type="number" step="0.01" id="digital-vuelto-usd" oninput="calcularExcedenteDigital()" placeholder="0.00" style="padding: 0.4rem; text-align: right; width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            </div>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center;">
+                                <label style="font-size: 0.8rem; font-weight: bold;">Devuelto en Bs:</label>
+                                <input type="number" step="0.01" id="digital-vuelto-bs" oninput="calcularExcedenteDigital()" placeholder="0.00" style="padding: 0.4rem; text-align: right; width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 4px;">
+                            </div>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-bottom: 0.6rem; align-items: center;">
+                                <label style="font-size: 0.8rem; font-weight: bold;">¿De qué caja salió (Bs)?:</label>
+                                <select id="digital-metodo-vuelto-bs" style="padding: 0.4rem; width: 100%; box-sizing: border-box; font-size: 0.85rem; border: 1px solid #cbd5e1; border-radius: 4px;">
+                                    <option value="pago_movil">📱 Pago Móvil</option>
+                                    <option value="efectivo_bs">💵 Efectivo Bs</option>
+                                </select>
+                            </div>
+                            <div style="text-align: right; font-size: 0.8rem; font-weight: bold; margin-bottom: 0.6rem;">
+                                Resta por cuadrar: <span id="digital-falta-txt" style="color: #dc2626;">0,00 Bs</span>
+                            </div>
+                            <div>
+                                <label style="font-size: 0.8rem; font-weight: bold; color: #9a3412; display: block; margin-bottom: 0.25rem;">Observación del error *</label>
+                                <input type="text" id="digital-observacion" placeholder="Ej: Se pasó tarjeta por error, vuelto enviado por PM" style="width: 100%; box-sizing: border-box; padding: 0.5rem; border: 1px solid #fb923c; border-radius: 4px; font-size: 0.88rem;">
+                            </div>
+                        </div>
+                    </div>
+
                     <div id="panel-credito" class="panel-credito" style="display: none; margin-top: 1rem;">
                         <div id="panel-camara">
                             <label style="font-weight: bold; color: #ef4444; font-size: 0.9rem; margin-bottom: 0.5rem; display: block;">📸 Foto de Evidencia</label>
@@ -753,7 +785,7 @@ $resultado_productos = $conexion->query($query_productos);
         </div>
     </div>
 
-    <script src="js/main.js?v=1.2"></script>
+    <script src="js/main.js?v=<?php echo time(); ?>"></script>
     <script>
         'use strict';
         
@@ -762,14 +794,60 @@ $resultado_productos = $conexion->query($query_productos);
         const tasaDelDia = <?php echo floatval($tasa); ?>;
         const idNegocioActual = <?php echo intval($id_negocio); ?>;
 
-        // =========================================================================
-        // PREFERENCIAS GUARDADAS (VER TODOS + MODO RÁPIDO +/-)
-        // =========================================================================
         const KEY_MOSTRAR_TODOS = 'pos_mostrar_todos_' + idNegocioActual;
         const KEY_MODO_RAPIDO   = 'pos_modo_rapido_' + idNegocioActual;
 
         let mostrarTodosActivo = localStorage.getItem(KEY_MOSTRAR_TODOS) === 'true';
         let modoRapidoActivo   = localStorage.getItem(KEY_MODO_RAPIDO) === 'true';
+
+        function toggleExcedenteDigital() {
+            const chk = document.getElementById('chk-excedente-digital');
+            const campos = document.getElementById('campos-excedente-digital');
+            if (!chk || !campos) return;
+            campos.style.display = chk.checked ? 'block' : 'none';
+            if (!chk.checked) {
+                ['digital-recibido-bs', 'digital-vuelto-usd', 'digital-vuelto-bs', 'digital-observacion'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
+            }
+            window.calcularExcedenteDigital();
+        }
+
+        window.calcularExcedenteDigital = function() {
+            const chk = document.getElementById('chk-excedente-digital');
+            if (!chk || !chk.checked) return;
+
+            const elemUsd = document.getElementById('total-usd');
+            const totalUsd = parseFloat((elemUsd?.innerText || '0').replace('$', '').trim()) || 0;
+            const totalBs = Math.round((totalUsd * tasaDelDia) * 100) / 100;
+
+            const pasadoBs = parseFloat((document.getElementById('digital-recibido-bs')?.value || '').replace(',', '.')) || 0;
+            const excedenteBs = Math.max(0, Math.round((pasadoBs - totalBs) * 100) / 100);
+            const excedenteUsd = tasaDelDia > 0 ? (excedenteBs / tasaDelDia) : 0;
+
+            const txtExc = document.getElementById('digital-excedente-txt');
+            if (txtExc) {
+                txtExc.innerText = `${excedenteBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} Bs ($${excedenteUsd.toFixed(2)})`;
+            }
+
+            const vUsd = parseFloat((document.getElementById('digital-vuelto-usd')?.value || '').replace(',', '.')) || 0;
+            const vBs  = parseFloat((document.getElementById('digital-vuelto-bs')?.value || '').replace(',', '.')) || 0;
+            const devueltoBs = Math.round(((vUsd * tasaDelDia) + vBs) * 100) / 100;
+            const faltaBs = Math.round((excedenteBs - devueltoBs) * 100) / 100;
+            const toleranciaBs = Math.max(1.0, tasaDelDia * 0.01);
+
+            const txtFalta = document.getElementById('digital-falta-txt');
+            if (txtFalta) {
+                if (excedenteBs > 0 && Math.abs(faltaBs) <= toleranciaBs) {
+                    txtFalta.style.color = '#10b981';
+                    txtFalta.innerText = '0,00 Bs (Cuadrado ✅)';
+                } else {
+                    txtFalta.style.color = '#dc2626';
+                    txtFalta.innerText = `${faltaBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} Bs`;
+                }
+            }
+        };
 
         function capturarScrollPos() {
             const panel = document.querySelector('.panel-productos');
@@ -856,9 +934,7 @@ $resultado_productos = $conexion->query($query_productos);
             if (typeof window.carrito !== 'undefined' && Array.isArray(window.carrito)) {
                 window.carrito.forEach(item => {
                     const inp = document.getElementById('input-rapido-' + item.id);
-                    if (inp) {
-                        inp.value = parseFloat(item.cantidad) || 0;
-                    }
+                    if (inp) inp.value = parseFloat(item.cantidad) || 0;
                 });
             }
         }
@@ -892,9 +968,7 @@ $resultado_productos = $conexion->query($query_productos);
             const idx = window.carrito.findIndex(item => String(item.id) === String(idProd));
 
             if (cant === 0) {
-                if (idx !== -1) {
-                    window.carrito.splice(idx, 1);
-                }
+                if (idx !== -1) window.carrito.splice(idx, 1);
             } else if (idx !== -1) {
                 const item = window.carrito[idx];
                 item.cantidad = cant;
@@ -923,9 +997,6 @@ $resultado_productos = $conexion->query($query_productos);
             }, 40);
         }
 
-        // =========================================================================
-        // MODAL Y REGISTRO RÁPIDO DE CLIENTE
-        // =========================================================================
         function abrirModalNuevoCliente(textoInicial = '') {
             const buscadorVal = textoInicial || (document.getElementById('buscador-cliente-pos')?.value.trim() || '');
             const inpCedula = document.getElementById('nuevo-cli-cedula');
@@ -939,11 +1010,8 @@ $resultado_productos = $conexion->query($query_productos);
             divErr.style.display = 'none';
 
             if (buscadorVal !== '') {
-                if (/^[vjeVJE]?-?\d+$/.test(buscadorVal)) {
-                    inpCedula.value = buscadorVal;
-                } else {
-                    inpNombre.value = buscadorVal;
-                }
+                if (/^[vjeVJE]?-?\d+$/.test(buscadorVal)) inpCedula.value = buscadorVal;
+                else inpNombre.value = buscadorVal;
             }
 
             document.getElementById('modal-nuevo-cliente').style.display = 'flex';
@@ -1000,7 +1068,6 @@ $resultado_productos = $conexion->query($query_productos);
                     document.getElementById('contenedor-buscador-cliente').style.display = 'none';
                     const sug = document.getElementById('sugerencias-clientes');
                     if (sug) sug.style.display = 'none';
-
                     cerrarModalNuevoCliente();
                 } else {
                     divErr.innerText = '❌ ' + (data.mensaje || 'No se pudo guardar el cliente.');
@@ -1071,12 +1138,21 @@ $resultado_productos = $conexion->query($query_productos);
             ['recibido-usd', 'vuelto-dado-usd', 'vuelto-dado-bs', 'abono-usd',
              'recibido-bs', 'vuelto-dado-usd-desde-bs', 'vuelto-dado-bs-desde-bs',
              'detalle-otro', 'referencia-principal',
+             'digital-recibido-bs', 'digital-vuelto-usd', 'digital-vuelto-bs', 'digital-observacion',
              'mix-usd', 'mix-efec-bs', 'mix-pm-bs', 'mix-pv-bs', 'mix-bp-bs', 'mix-otro-usd', 'mix-otro-detalle',
              'cred-mix-usd', 'cred-mix-efec-bs', 'cred-mix-pm-bs', 'cred-mix-pv-bs', 'cred-mix-bp-bs', 'cred-mix-otro-usd', 'cred-mix-otro-detalle',
              'referencia-abono', 'observaciones-credito'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
+
+            const chkExc = document.getElementById('chk-excedente-digital');
+            if (chkExc) chkExc.checked = false;
+            const campExc = document.getElementById('campos-excedente-digital');
+            if (campExc) campExc.style.display = 'none';
+            if (document.getElementById('digital-excedente-txt')) document.getElementById('digital-excedente-txt').innerText = '0,00 Bs ($0.00)';
+            if (document.getElementById('digital-falta-txt')) document.getElementById('digital-falta-txt').innerText = '0,00 Bs';
+            if (document.getElementById('digital-metodo-vuelto-bs')) document.getElementById('digital-metodo-vuelto-bs').value = 'pago_movil';
 
             const selVueltoUsd = document.getElementById('metodo-vuelto-bs');
             if (selVueltoUsd) selVueltoUsd.value = 'efectivo_bs';
@@ -1124,22 +1200,17 @@ $resultado_productos = $conexion->query($query_productos);
         function guardarEstadoActual() {
             if (pestañas[pestanaActual]) {
                 pestañas[pestanaActual].carrito = typeof window.carrito !== 'undefined' ? JSON.parse(JSON.stringify(window.carrito)) : [];
-                
                 let divTicket = document.getElementById('lista-ticket');
                 pestañas[pestanaActual].htmlTicket = divTicket ? divTicket.innerHTML : '';
                 pestañas[pestanaActual].subtotal = document.getElementById('total-usd').innerText;
                 pestañas[pestanaActual].total = document.getElementById('total-bs').innerText;
-
                 pestañas[pestanaActual].clienteCedula = document.getElementById('cliente-cedula').value;
                 pestañas[pestanaActual].clienteNombre = document.getElementById('cliente-nombre').value;
                 pestañas[pestanaActual].clienteTelefono = document.getElementById('cliente-telefono').value;
-                
                 const selectTarifa = document.getElementById('modalidad-tarifa');
                 pestañas[pestanaActual].tarifa = selectTarifa ? selectTarifa.value : 'bcv_detal';
-
                 const inputFoto = document.getElementById('foto_base64');
                 pestañas[pestanaActual].fotoBase64 = inputFoto ? inputFoto.value : '';
-
                 const radioP = document.querySelector('input[name="metodo-pago"]:checked');
                 pestañas[pestanaActual].metodoPago = radioP ? radioP.value : '';
             }
@@ -1220,7 +1291,6 @@ $resultado_productos = $conexion->query($query_productos);
             guardarEstadoActual();
             contadorPestanas++;
             let nuevoId = contadorPestanas;
-            
             pestañas[nuevoId] = { carrito: [], htmlTicket: '', clienteCedula: '', clienteNombre: '', clienteTelefono: '', metodoPago: '', tarifa: 'bcv_detal', fotoBase64: '', subtotal: '$0.00', total: '0.00 Bs' };
             
             let wrapper = document.createElement('div');
@@ -1238,38 +1308,27 @@ $resultado_productos = $conexion->query($query_productos);
             closeBtn.className = 'tab-close';
             closeBtn.innerHTML = '✖';
             closeBtn.title = 'Cerrar venta';
-            closeBtn.onclick = (e) => {
-                e.stopPropagation();
-                cerrarPestana(nuevoId);
-            };
+            closeBtn.onclick = (e) => { e.stopPropagation(); cerrarPestana(nuevoId); };
 
             wrapper.appendChild(btn);
             wrapper.appendChild(closeBtn);
-
-            let container = document.getElementById('tabs-ventas');
-            container.insertBefore(wrapper, document.querySelector('.tab-add'));
-            
+            document.getElementById('tabs-ventas').insertBefore(wrapper, document.querySelector('.tab-add'));
             cambiarPestana(nuevoId);
         }
 
         function cerrarPestana(id, evento) {
             if(evento) evento.stopPropagation();
-            
-            let numPestanas = Object.keys(pestañas).length;
-            if (numPestanas <= 1) {
+            if (Object.keys(pestañas).length <= 1) {
                 alert("⚠️ Debe haber al menos una pestaña de venta abierta.");
                 return;
             }
-
             if(confirm("¿Seguro que deseas eliminar y vaciar esta venta?")) {
                 let wrapper = document.querySelector(`.tab-wrapper[data-id="${id}"]`);
                 if(wrapper) wrapper.remove();
                 delete pestañas[id];
-
                 if (pestanaActual === id) {
                     let keys = Object.keys(pestañas);
-                    let lastKey = keys[keys.length - 1];
-                    cambiarPestana(parseInt(lastKey));
+                    cambiarPestana(parseInt(keys[keys.length - 1]));
                 }
             }
         }
@@ -1277,35 +1336,18 @@ $resultado_productos = $conexion->query($query_productos);
         document.querySelector('.tab-venta[data-id="0"]').onclick = () => cambiarPestana(0);
 
         window.ventaCompletada = function() {
-            let numPestanas = Object.keys(pestañas).length;
-            if (numPestanas > 1) {
+            if (Object.keys(pestañas).length > 1) {
                 let id = pestanaActual;
                 let wrapper = document.querySelector(`.tab-wrapper[data-id="${id}"]`);
                 if(wrapper) wrapper.remove();
                 delete pestañas[id];
-
                 let keys = Object.keys(pestañas);
-                let lastKey = keys[keys.length - 1];
-                cambiarPestana(parseInt(lastKey));
+                cambiarPestana(parseInt(keys[keys.length - 1]));
             } else {
-                pestañas[pestanaActual] = { 
-                    carrito: [], 
-                    htmlTicket: '', 
-                    clienteCedula: '', 
-                    clienteNombre: '', 
-                    clienteTelefono: '', 
-                    metodoPago: '', 
-                    tarifa: 'bcv_detal', 
-                    fotoBase64: '', 
-                    subtotal: '$0.00', 
-                    total: '0.00 Bs' 
-                };
-                if (typeof window.quitarCliente === 'function') {
-                    try { window.quitarCliente(); } catch(e) {}
-                }
+                pestañas[pestanaActual] = { carrito: [], htmlTicket: '', clienteCedula: '', clienteNombre: '', clienteTelefono: '', metodoPago: '', tarifa: 'bcv_detal', fotoBase64: '', subtotal: '$0.00', total: '0.00 Bs' };
+                if (typeof window.quitarCliente === 'function') { try { window.quitarCliente(); } catch(e) {} }
                 cargarEstado(pestanaActual);
             }
-            
             setTimeout(() => {
                 let buscador = document.getElementById('buscar-producto');
                 if(buscador) {
@@ -1335,6 +1377,7 @@ $resultado_productos = $conexion->query($query_productos);
             document.getElementById('panel-pago-mixto').style.display = 'none';
             document.getElementById('panel-otro-detalle').style.display = 'none';
             document.getElementById('panel-referencia-principal').style.display = 'none';
+            document.getElementById('panel-excedente-digital').style.display = 'none';
             document.getElementById('panel-credito').style.display = 'none';
             
             detenerCamara();
@@ -1350,14 +1393,15 @@ $resultado_productos = $conexion->query($query_productos);
                 calcularEfectivoBS();
             } else if (metodo === 'pago_movil') {
                 document.getElementById('panel-referencia-principal').style.display = 'block';
+                document.getElementById('panel-excedente-digital').style.display = 'block';
+            } else if (metodo === 'punto_venta' || metodo === 'biopago') {
+                document.getElementById('panel-excedente-digital').style.display = 'block';
             } else if (metodo === 'mixto') {
                 document.getElementById('panel-pago-mixto').style.display = 'block';
             } else if (metodo === 'credito') {
                 document.getElementById('panel-credito').style.display = 'block';
                 const inputBase64 = document.getElementById('foto_base64');
-                if (!inputBase64 || inputBase64.value === '') {
-                    iniciarCamara();
-                }
+                if (!inputBase64 || inputBase64.value === '') iniciarCamara();
             } else if (metodo.startsWith('otro')) {
                 document.getElementById('panel-otro-detalle').style.display = 'block';
             }
@@ -1370,7 +1414,6 @@ $resultado_productos = $conexion->query($query_productos);
         function calcularEfectivoUSD() {
             const elemUsd = document.getElementById('total-usd');
             const inputRecibido = document.getElementById('recibido-usd');
-            
             const displayVueltoTotal = document.getElementById('vuelto-total-usd-txt');
             const inputVueltoDadoUsd = document.getElementById('vuelto-dado-usd');
             const displayFaltaUsd = document.getElementById('vuelto-falta-usd');
@@ -1382,23 +1425,16 @@ $resultado_productos = $conexion->query($query_productos);
 
             const totalFacturaUsd = parseFloat(elemUsd.innerText.replace('$', '').trim()) || 0;
             const recibidoUsd = parseFloat(inputRecibido.value) || 0;
-            
             const vueltoTotalUsd = recibidoUsd - totalFacturaUsd;
             
             if (vueltoTotalUsd > 0 && recibidoUsd > 0) {
                 displayVueltoTotal.innerText = '$' + vueltoTotalUsd.toFixed(2);
-                
                 const vueltoDadoUsd = parseFloat(inputVueltoDadoUsd.value) || 0;
                 const abonoUsd = parseFloat(inputAbono.value) || 0;
-                
-                let faltaEntregarUsd = vueltoTotalUsd - vueltoDadoUsd - abonoUsd;
-                if (faltaEntregarUsd < 0) faltaEntregarUsd = 0; 
-                
+                let faltaEntregarUsd = Math.max(0, vueltoTotalUsd - vueltoDadoUsd - abonoUsd);
                 const faltaEntregarBs = faltaEntregarUsd * tasaDelDia;
-
                 displayFaltaUsd.innerText = '$' + faltaEntregarUsd.toFixed(2);
                 displayFaltaBs.innerText = '(' + faltaEntregarBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs)';
-                
             } else {
                 displayVueltoTotal.innerText = '$0.00';
                 displayFaltaUsd.innerText = '$0.00';
@@ -1413,21 +1449,17 @@ $resultado_productos = $conexion->query($query_productos);
             const elemUsd = document.getElementById('total-usd');
             const inputRecibido = document.getElementById('recibido-bs');
             const displayVueltoBs = document.getElementById('vuelto-total-bs-display');
-
             if (!elemUsd) return;
 
             const totalFacturaUsd = parseFloat(elemUsd.innerText.replace('$', '').trim()) || 0;
             const totalFacturaBs = totalFacturaUsd * tasaDelDia;
             const recibidoBs = parseFloat(inputRecibido.value) || 0;
-
             const vueltoBs = recibidoBs - totalFacturaBs;
+
             if (vueltoBs > 0 && recibidoBs > 0) {
                 displayVueltoBs.innerText = vueltoBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs';
-                
                 const vueltoUsdDado = parseFloat(document.getElementById('vuelto-dado-usd-desde-bs').value) || 0;
-                let faltaBs = vueltoBs - (vueltoUsdDado * tasaDelDia);
-                if(faltaBs < 0) faltaBs = 0;
-                
+                let faltaBs = Math.max(0, vueltoBs - (vueltoUsdDado * tasaDelDia));
                 document.getElementById('falta-entregar-bs').innerText = faltaBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs';
             } else {
                 displayVueltoBs.innerText = '0,00 Bs';
@@ -1444,7 +1476,6 @@ $resultado_productos = $conexion->query($query_productos);
         document.getElementById('recibido-usd').addEventListener('input', calcularEfectivoUSD);
         document.getElementById('vuelto-dado-usd').addEventListener('input', calcularEfectivoUSD);
         document.getElementById('abono-usd').addEventListener('input', calcularEfectivoUSD);
-        
         document.getElementById('recibido-bs').addEventListener('input', calcularEfectivoBS);
         document.getElementById('vuelto-dado-usd-desde-bs').addEventListener('input', calcularEfectivoBS);
         document.getElementById('vuelto-dado-bs-desde-bs').addEventListener('input', calcularEfectivoBS);
@@ -1454,8 +1485,7 @@ $resultado_productos = $conexion->query($query_productos);
             let elemUsd = document.getElementById('total-usd');
             let elemBs = document.getElementById('total-bs');
             if (elemUsd && elemBs) {
-                let txtUsd = elemUsd.innerText.replace('$', '').trim();
-                let valUsd = parseFloat(txtUsd) || 0;
+                let valUsd = parseFloat(elemUsd.innerText.replace('$', '').trim()) || 0;
                 if (valUsd > 0) {
                     let exactoBs = Math.round((valUsd * tasaDelDia) * 100) / 100;
                     elemBs.innerText = exactoBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs';
@@ -1465,6 +1495,7 @@ $resultado_productos = $conexion->query($query_productos);
             }
             calcularEfectivoUSD();
             calcularEfectivoBS();
+            window.calcularExcedenteDigital();
         }
 
         const observadorTotal = new MutationObserver(() => corregirRedondeoGlobal());
@@ -1509,9 +1540,7 @@ $resultado_productos = $conexion->query($query_productos);
                         if (item.precio !== undefined) item.precio = pNuevo;
                         if (item.precio_usd !== undefined) item.precio_usd = pNuevo;
                         if (item.precioUnitario !== undefined) item.precioUnitario = pNuevo;
-                        if (item.subtotal !== undefined && item.cantidad !== undefined) {
-                            item.subtotal = pNuevo * parseFloat(item.cantidad);
-                        }
+                        if (item.subtotal !== undefined && item.cantidad !== undefined) item.subtotal = pNuevo * parseFloat(item.cantidad);
                     }
                 });
             }
@@ -1527,13 +1556,12 @@ $resultado_productos = $conexion->query($query_productos);
             const video = document.getElementById('video-camara');
             video.setAttribute('playsinline', ''); 
             if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                let opcionesCamara = { video: { facingMode: { ideal: modoCamara } } };
-                navigator.mediaDevices.getUserMedia(opcionesCamara)
-                .then(function(stream) { streamCamara = stream; video.srcObject = stream; })
-                .catch(function(err) { 
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: modoCamara } } })
+                .then(stream => { streamCamara = stream; video.srcObject = stream; })
+                .catch(() => { 
                     navigator.mediaDevices.getUserMedia({ video: true })
-                    .then(function(streamFallback) { streamCamara = streamFallback; video.srcObject = streamFallback; })
-                    .catch(function(errFallback) { console.warn("La cámara fue bloqueada."); });
+                    .then(streamFallback => { streamCamara = streamFallback; video.srcObject = streamFallback; })
+                    .catch(() => console.warn("La cámara fue bloqueada."));
                 });
             }
         }
@@ -1576,42 +1604,29 @@ $resultado_productos = $conexion->query($query_productos);
             const canvas = document.getElementById('canvas-camara');
             const preview = document.getElementById('foto-preview');
             const inputBase64 = document.getElementById('foto_base64');
-            const btnTomar = document.getElementById('btn-tomar-foto');
-            const btnRetomar = document.getElementById('btn-retomar-foto');
-
             if (video.readyState === video.HAVE_ENOUGH_DATA) {
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
-                const contexto = canvas.getContext('2d');
-                contexto.drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
                 const imagenBase64 = canvas.toDataURL('image/jpeg', 0.8);
-
                 preview.src = imagenBase64;
                 preview.style.display = 'block';
                 video.style.display = 'none';
                 inputBase64.value = imagenBase64;
-
-                btnTomar.style.display = 'none';
-                btnRetomar.style.display = 'block';
+                document.getElementById('btn-tomar-foto').style.display = 'none';
+                document.getElementById('btn-retomar-foto').style.display = 'block';
             } else {
                 alert("La cámara aún no está lista. Por favor, espera un segundo.");
             }
         });
 
         document.getElementById('btn-retomar-foto').addEventListener('click', function() {
-            const video = document.getElementById('video-camara');
-            const preview = document.getElementById('foto-preview');
-            const inputBase64 = document.getElementById('foto_base64');
-            const btnTomar = document.getElementById('btn-tomar-foto');
-            const btnRetomar = document.getElementById('btn-retomar-foto');
-
-            preview.src = '';
-            preview.style.display = 'none';
-            video.style.display = 'block';
-            inputBase64.value = '';
-
-            btnTomar.style.display = 'block';
-            btnRetomar.style.display = 'none';
+            document.getElementById('foto-preview').src = '';
+            document.getElementById('foto-preview').style.display = 'none';
+            document.getElementById('video-camara').style.display = 'block';
+            document.getElementById('foto_base64').value = '';
+            document.getElementById('btn-tomar-foto').style.display = 'block';
+            document.getElementById('btn-retomar-foto').style.display = 'none';
             if (!streamCamara) iniciarCamara();
         });
     </script> 

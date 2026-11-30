@@ -66,7 +66,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Función auxiliar para obtener el precio según la tarifa seleccionada en la tarjeta
     function obtenerPrecioSegunTarifa(tarjeta, tarifaActiva) {
         const precioBase = parseFloat(tarjeta.getAttribute('data-precio-bcv-detal')) || parseFloat(tarjeta.getAttribute('data-precio')) || 0;
         let precio = precioBase;
@@ -159,7 +158,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Función global para sincronizar tarifas tanto desde el select como al reiniciar una venta
     window.sincronizarTarifa = function() {
         const selTarifa = document.getElementById('modalidad-tarifa');
         const tarifaActiva = selTarifa ? selTarifa.value : 'bcv_detal';
@@ -251,6 +249,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if(displayFaltaBs) { displayFaltaBs.innerText = '0,00 Bs'; displayFaltaBs.style.color = '#ef4444'; }
             }
         }
+
+        if (typeof window.calcularExcedenteDigital === 'function') {
+            window.calcularExcedenteDigital();
+        }
     }
 
     document.addEventListener('input', (e) => {
@@ -275,7 +277,6 @@ document.addEventListener('DOMContentLoaded', () => {
             
             const indicativoUnidad = (item.tipoUnidad === 'kg') ? 'Kg' : (item.tipoUnidad === 'm' ? 'm' : 'Und');
             
-            // Buscar miniatura si existe en el item o en la tarjeta del DOM
             let imgRuta = item.imagen || '';
             if (!imgRuta) {
                 const tarjetaDom = document.querySelector(`.tarjeta-producto[data-id="${item.id}"]`);
@@ -512,52 +513,89 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
+            const obsElement = document.getElementById('observaciones-credito');
+            let observacionesFinal = obsElement ? obsElement.value.trim() : '';
+
+            let billeteRecibidoUsd = totalCompraUsd;
+            let vueltoDadoUsd = 0;
+            let vueltoDadoBs = 0;
+            let metodoVueltoBs = '';
+            let abonoAClienteUsd = 0; 
+            let recibidoBs = totalCompraBs;
+            let abonoAClienteBs = 0; 
+
+            if (metodoOriginal === 'efectivo_usd') {
+                const elRecibidoUsd = document.getElementById('recibido-usd') || document.getElementById('monto-recibido-usd');
+                if(elRecibidoUsd && elRecibidoUsd.value) billeteRecibidoUsd = parseFloat(elRecibidoUsd.value.replace(',', '.')) || totalCompraUsd;
+                
+                const elVueltoDadoUsd = document.getElementById('vuelto-dado-usd');
+                if(elVueltoDadoUsd && elVueltoDadoUsd.value) vueltoDadoUsd = parseFloat(elVueltoDadoUsd.value.replace(',', '.')) || 0;
+                
+                const elVueltoDadoBs = document.getElementById('vuelto-dado-bs');
+                if(elVueltoDadoBs && elVueltoDadoBs.value) vueltoDadoBs = parseFloat(elVueltoDadoBs.value.replace(',', '.')) || 0;
+                
+                const elMetVuelto = document.getElementById('metodo-vuelto-bs');
+                if(elMetVuelto) metodoVueltoBs = elMetVuelto.value;
+            }
+
+            if (metodoOriginal === 'efectivo_bs') {
+                const elRecibidoBs = document.getElementById('recibido-bs');
+                if(elRecibidoBs && elRecibidoBs.value) recibidoBs = parseFloat(elRecibidoBs.value.replace(',', '.')) || totalCompraBs;
+                
+                const elVueltoUsdDesdeBs = document.getElementById('vuelto-dado-usd-desde-bs');
+                if(elVueltoUsdDesdeBs && elVueltoUsdDesdeBs.value) vueltoDadoUsd = parseFloat(elVueltoUsdDesdeBs.value.replace(',', '.')) || 0;
+                
+                const elVueltoBsDesdeBs = document.getElementById('vuelto-dado-bs-desde-bs');
+                if(elVueltoBsDesdeBs && elVueltoBsDesdeBs.value) vueltoDadoBs = parseFloat(elVueltoBsDesdeBs.value.replace(',', '.')) || 0;
+                
+                const elMetVueltoDesdeBs = document.getElementById('metodo-vuelto-bs-desde-bs');
+                if(elMetVueltoDesdeBs) metodoVueltoBs = elMetVueltoDesdeBs.value;
+            }
+
+            // =========================================================================
+            // EXCEDENTE POR PAGO EQUIVOCADO EN PAGO MÓVIL / PUNTO DE VENTA / BIOPAGO
+            // =========================================================================
+            const chkExcedente = document.getElementById('chk-excedente-digital');
+            if (['pago_movil', 'punto_venta', 'biopago'].includes(metodoOriginal) && chkExcedente && chkExcedente.checked) {
+                const montoPasadoBs = parseFloat((document.getElementById('digital-recibido-bs')?.value || '').replace(',', '.')) || 0;
+                const excedenteBs = Math.round((montoPasadoBs - totalCompraBs) * 100) / 100;
+
+                if (excedenteBs <= 0.01) {
+                    alert('⚠️ El monto real pasado debe ser mayor al total de la factura para registrar un excedente.');
+                    document.getElementById('digital-recibido-bs')?.focus();
+                    return;
+                }
+
+                vueltoDadoUsd = parseFloat((document.getElementById('digital-vuelto-usd')?.value || '').replace(',', '.')) || 0;
+                vueltoDadoBs  = parseFloat((document.getElementById('digital-vuelto-bs')?.value || '').replace(',', '.')) || 0;
+                metodoVueltoBs = document.getElementById('digital-metodo-vuelto-bs')?.value || 'efectivo_bs';
+
+                const totalDevueltoBs = Math.round(((vueltoDadoUsd * tasa) + vueltoDadoBs) * 100) / 100;
+                const toleranciaBs = Math.max(1.0, tasa * 0.01);
+                if (Math.abs(excedenteBs - totalDevueltoBs) > toleranciaBs) {
+                    alert(`⚠️ El vuelto a devolver (${totalDevueltoBs.toFixed(2)} Bs) no coincide con el excedente (${excedenteBs.toFixed(2)} Bs). Ajusta los montos devueltos.`);
+                    return;
+                }
+
+                const obsDig = (document.getElementById('digital-observacion')?.value || '').trim();
+                if (obsDig === '') {
+                    alert('⚠️ Escribe una observación explicando el error en el pago.');
+                    document.getElementById('digital-observacion')?.focus();
+                    return;
+                }
+
+                recibidoBs = montoPasadoBs;
+                observacionesFinal = `[EXCEDENTE: Pasó ${montoPasadoBs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} Bs] ${obsDig}`;
+            }
+
             btnFacturar.disabled = true; btnFacturar.innerText = 'Procesando...';
 
             try {
-                const obsElement = document.getElementById('observaciones-credito');
-
-                let billeteRecibidoUsd = totalCompraUsd;
-                let vueltoDadoUsd = 0;
-                let vueltoDadoBs = 0;
-                let metodoVueltoBs = '';
-                let abonoAClienteUsd = 0; 
-                let recibidoBs = totalCompraBs;
-                let abonoAClienteBs = 0; 
-
-                if (metodoOriginal === 'efectivo_usd') {
-                    const elRecibidoUsd = document.getElementById('recibido-usd') || document.getElementById('monto-recibido-usd');
-                    if(elRecibidoUsd && elRecibidoUsd.value) billeteRecibidoUsd = parseFloat(elRecibidoUsd.value.replace(',', '.')) || totalCompraUsd;
-                    
-                    const elVueltoDadoUsd = document.getElementById('vuelto-dado-usd');
-                    if(elVueltoDadoUsd && elVueltoDadoUsd.value) vueltoDadoUsd = parseFloat(elVueltoDadoUsd.value.replace(',', '.')) || 0;
-                    
-                    const elVueltoDadoBs = document.getElementById('vuelto-dado-bs');
-                    if(elVueltoDadoBs && elVueltoDadoBs.value) vueltoDadoBs = parseFloat(elVueltoDadoBs.value.replace(',', '.')) || 0;
-                    
-                    const elMetVuelto = document.getElementById('metodo-vuelto-bs');
-                    if(elMetVuelto) metodoVueltoBs = elMetVuelto.value;
-                }
-
-                if (metodoOriginal === 'efectivo_bs') {
-                    const elRecibidoBs = document.getElementById('recibido-bs');
-                    if(elRecibidoBs && elRecibidoBs.value) recibidoBs = parseFloat(elRecibidoBs.value.replace(',', '.')) || totalCompraBs;
-                    
-                    const elVueltoUsdDesdeBs = document.getElementById('vuelto-dado-usd-desde-bs');
-                    if(elVueltoUsdDesdeBs && elVueltoUsdDesdeBs.value) vueltoDadoUsd = parseFloat(elVueltoUsdDesdeBs.value.replace(',', '.')) || 0;
-                    
-                    const elVueltoBsDesdeBs = document.getElementById('vuelto-dado-bs-desde-bs');
-                    if(elVueltoBsDesdeBs && elVueltoBsDesdeBs.value) vueltoDadoBs = parseFloat(elVueltoBsDesdeBs.value.replace(',', '.')) || 0;
-                    
-                    const elMetVueltoDesdeBs = document.getElementById('metodo-vuelto-bs-desde-bs');
-                    if(elMetVueltoDesdeBs) metodoVueltoBs = elMetVueltoDesdeBs.value;
-                }
-
                 const paqueteDatos = {
                     clienteCedula: cedulaCliente, clienteNombre: nombreCliente, tasa: tasa, totalUsd: totalCompraUsd, totalBs: totalCompraBs,
                     metodoPago: metodoSeleccionado, abonoUsd: abonoUsd, deudaUsd: deudaUsd, referencia: referenciaFinal, carrito: window.carrito,
                     foto_base64: document.getElementById('foto_base64') ? document.getElementById('foto_base64').value : '',
-                    observaciones: obsElement ? obsElement.value.trim() : '',
+                    observaciones: observacionesFinal,
                     mixtoUsd: objMixto.usd, mixtoEfecBs: objMixto.efecBs, mixtoPmBs: objMixto.pmBs, mixtoPvBs: objMixto.pvBs, mixtoBpBs: objMixto.bpBs, mixtoOtroUsd: objMixto.otroUsd,
                     mixtoOtroDetalle: mixtoOtroDetalle,
                     billeteRecibidoUsd: billeteRecibidoUsd, vueltoDadoUsd: vueltoDadoUsd, vueltoDadoBs: vueltoDadoBs, metodoVueltoBs: metodoVueltoBs, abonoAClienteUsd: abonoAClienteUsd, recibidoBs: recibidoBs, abonoAClienteBs: abonoAClienteBs
@@ -574,7 +612,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (resultado.exito) { 
                     window.open('imprimir_ticket.php?id=' + resultado.id_venta, '_blank'); 
                     
-                    // Descontar en vivo el stock de las tarjetas del DOM para que no haya que recargar
                     window.carrito.forEach(itemVendido => {
                         const tarjetaDom = document.querySelector(`.tarjeta-producto[data-id="${itemVendido.id}"]`);
                         if (tarjetaDom) {

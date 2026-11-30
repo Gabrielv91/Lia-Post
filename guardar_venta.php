@@ -25,7 +25,8 @@ $columnas = [
     'vuelto_entregado_bs' => 'DECIMAL(10,2) DEFAULT 0.00',
     'vuelto_entregado_usd' => 'DECIMAL(10,2) DEFAULT 0.00',
     'metodo_vuelto' => 'VARCHAR(50) DEFAULT NULL',
-    'abono_a_cliente_usd' => 'DECIMAL(10,2) DEFAULT 0.00'
+    'abono_a_cliente_usd' => 'DECIMAL(10,2) DEFAULT 0.00',
+    'recibido_bs' => 'DECIMAL(12,2) DEFAULT 0.00'
 ];
 foreach($columnas as $col => $tipo) {
     $check = $conexion->query("SHOW COLUMNS FROM ventas LIKE '$col'");
@@ -38,8 +39,72 @@ if ($check_ha && $check_ha->num_rows == 0) {
     $conexion->query("UPDATE historico_abonos ha JOIN ventas v ON ha.venta_id = v.id SET ha.monto_bs = ha.monto_usd * IFNULL(ha.tasa_pago, v.tasa_aplicada)");
 }
 
-$id_negocio = $_SESSION['id_negocio']; // <- INYECCIÓN MULTI-TENANT
-$usuario_id = $_SESSION['usuario_id'];
+$conexion->query("CREATE TABLE IF NOT EXISTS lotes_productos (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    id_negocio INT NOT NULL DEFAULT 1,
+    producto_id INT NOT NULL,
+    cantidad DECIMAL(10,3) NOT NULL DEFAULT 0.000,
+    fecha_vencimiento DATE NULL,
+    fecha_ingreso DATETIME DEFAULT CURRENT_TIMESTAMP,
+    observacion VARCHAR(255) NULL,
+    INDEX idx_lote_fefo (id_negocio, producto_id, cantidad, fecha_vencimiento)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+function descontarStockFEFO($conexion, $id_negocio, $prod_id, $cantidad_descontar) {
+    $stmt_s = $conexion->prepare("UPDATE productos SET stock = stock - ? WHERE id = ? AND id_negocio = ?");
+    $stmt_s->bind_param("dii", $cantidad_descontar, $prod_id, $id_negocio);
+    $stmt_s->execute();
+    $stmt_s->close();
+
+    $restante = $cantidad_descontar;
+    $stmt_lotes = $conexion->prepare("
+        SELECT id, cantidad 
+        FROM lotes_productos 
+        WHERE id_negocio = ? AND producto_id = ? AND cantidad > 0 
+        ORDER BY (fecha_vencimiento IS NULL) ASC, fecha_vencimiento ASC, id ASC
+        FOR UPDATE
+    ");
+    $stmt_lotes->bind_param("ii", $id_negocio, $prod_id);
+    $stmt_lotes->execute();
+    $res_lotes = $stmt_lotes->get_result();
+
+    while ($restante > 0.0001 && ($lote = $res_lotes->fetch_assoc())) {
+        $lote_id = intval($lote['id']);
+        $cant_lote = floatval($lote['cantidad']);
+        $tomar = min($restante, $cant_lote);
+        $nueva_cant_lote = round($cant_lote - $tomar, 3);
+
+        $stmt_upd = $conexion->prepare("UPDATE lotes_productos SET cantidad = ? WHERE id = ? AND id_negocio = ?");
+        $stmt_upd->bind_param("dii", $nueva_cant_lote, $lote_id, $id_negocio);
+        $stmt_upd->execute();
+        $stmt_upd->close();
+
+        $restante = round($restante - $tomar, 3);
+    }
+    $stmt_lotes->close();
+
+    $stmt_next = $conexion->prepare("
+        SELECT MIN(fecha_vencimiento) as prox_vence 
+        FROM lotes_productos 
+        WHERE id_negocio = ? AND producto_id = ? AND cantidad > 0 AND fecha_vencimiento IS NOT NULL
+    ");
+    $stmt_next->bind_param("ii", $id_negocio, $prod_id);
+    $stmt_next->execute();
+    $res_next = $stmt_next->get_result();
+    if ($res_next && ($row_next = $res_next->fetch_assoc())) {
+        if ($row_next['prox_vence'] !== null) {
+            $prox = $row_next['prox_vence'];
+            $stmt_fv = $conexion->prepare("UPDATE productos SET fecha_vencimiento = ? WHERE id = ? AND id_negocio = ?");
+            $stmt_fv->bind_param("sii", $prox, $prod_id, $id_negocio);
+            $stmt_fv->execute();
+            $stmt_fv->close();
+        }
+    }
+    $stmt_next->close();
+}
+
+$id_negocio = intval($_SESSION['id_negocio']);
+$usuario_id = intval($_SESSION['usuario_id']);
 $cliente_cedula = trim($datos['clienteCedula'] ?? '');
 $cliente_nombre = trim($datos['clienteNombre'] ?? '');
 $tasa = !empty($datos['tasa']) ? floatval($datos['tasa']) : 0;
@@ -52,7 +117,6 @@ $referencia_final = trim($datos['referencia'] ?? '');
 $observaciones = trim($datos['observaciones'] ?? '');
 $foto_base64 = $datos['foto_base64'] ?? '';
 
-// CORRECCIONES ESTRICTAS: Asignación de 0 a campos vacíos
 $m_usd = !empty($datos['mixtoUsd']) ? floatval($datos['mixtoUsd']) : 0;
 $m_efBs = !empty($datos['mixtoEfecBs']) ? floatval($datos['mixtoEfecBs']) : 0;
 $m_pmBs = !empty($datos['mixtoPmBs']) ? floatval($datos['mixtoPmBs']) : 0;
@@ -64,11 +128,9 @@ $m_otroDetalle = !empty($datos['mixtoOtroDetalle']) ? trim($datos['mixtoOtroDeta
 $billete_recibido = !empty($datos['billeteRecibidoUsd']) ? floatval($datos['billeteRecibidoUsd']) : $total_usd;
 $vuelto_entregado_usd = !empty($datos['vueltoDadoUsd']) ? floatval($datos['vueltoDadoUsd']) : 0;
 $vuelto_entregado_bs = !empty($datos['vueltoDadoBs']) ? floatval($datos['vueltoDadoBs']) : 0;
-
-// CORRECCIÓN CRÍTICA: Asigna NULL si metodo_vuelto viene vacío
 $moneda_vuelto = (!empty($datos['metodoVueltoBs']) && trim($datos['metodoVueltoBs']) !== '') ? trim($datos['metodoVueltoBs']) : NULL;
-
 $abono_a_cliente = !empty($datos['abonoAClienteUsd']) ? floatval($datos['abonoAClienteUsd']) : 0;
+$recibido_bs = !empty($datos['recibidoBs']) ? floatval($datos['recibidoBs']) : $total_bs;
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -93,8 +155,8 @@ try {
         $stmt_check->close();
     }
 
-    $stmt_venta = $conexion->prepare("INSERT INTO ventas (id_negocio, cliente_id, usuario_id, tasa_aplicada, total_usd, total_bs, metodo_pago, abono_usd, deuda_usd, referencia, observaciones, mixto_usd, mixto_efec_bs, mixto_pm_bs, mixto_pv_bs, mixto_bp_bs, mixto_otro_usd, mixto_otro_detalle, billete_recibido_usd, vuelto_entregado_bs, vuelto_entregado_usd, metodo_vuelto, abono_a_cliente_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt_venta->bind_param("iiidddsdsssddddddsdddsd", $id_negocio, $cliente_id, $usuario_id, $tasa, $total_usd, $total_bs, $metodo_pago, $abono_usd, $deuda_usd, $referencia_final, $observaciones, $m_usd, $m_efBs, $m_pmBs, $m_pvBs, $m_bpBs, $m_otroUsd, $m_otroDetalle, $billete_recibido, $vuelto_entregado_bs, $vuelto_entregado_usd, $moneda_vuelto, $abono_a_cliente);
+    $stmt_venta = $conexion->prepare("INSERT INTO ventas (id_negocio, cliente_id, usuario_id, tasa_aplicada, total_usd, total_bs, metodo_pago, abono_usd, deuda_usd, referencia, observaciones, mixto_usd, mixto_efec_bs, mixto_pm_bs, mixto_pv_bs, mixto_bp_bs, mixto_otro_usd, mixto_otro_detalle, billete_recibido_usd, vuelto_entregado_bs, vuelto_entregado_usd, metodo_vuelto, abono_a_cliente_usd, recibido_bs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt_venta->bind_param("iiidddsdsssddddddsdddsdd", $id_negocio, $cliente_id, $usuario_id, $tasa, $total_usd, $total_bs, $metodo_pago, $abono_usd, $deuda_usd, $referencia_final, $observaciones, $m_usd, $m_efBs, $m_pmBs, $m_pvBs, $m_bpBs, $m_otroUsd, $m_otroDetalle, $billete_recibido, $vuelto_entregado_bs, $vuelto_entregado_usd, $moneda_vuelto, $abono_a_cliente, $recibido_bs);
     $stmt_venta->execute();
     $venta_id = $stmt_venta->insert_id; 
     $stmt_venta->close();
@@ -114,7 +176,6 @@ try {
     }
 
     $stmt_detalle = $conexion->prepare("INSERT INTO detalle_ventas (id_negocio, venta_id, producto_id, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?, ?)");
-    $stmt_stock = $conexion->prepare("UPDATE productos SET stock = stock - ? WHERE id = ? AND id_negocio = ?");
 
     foreach ($datos['carrito'] as $item) {
         $prod_id = intval($item['id']); $cant = floatval($item['cantidad']); $precio = floatval($item['precioUsd']);
@@ -132,17 +193,14 @@ try {
             while ($ingrediente = $res_ingredientes->fetch_assoc()) {
                 $ing_id = intval($ingrediente['producto_id']);
                 $total_descuento_ingrediente = $cant * floatval($ingrediente['cantidad']);
-                $stmt_stock_ing = $conexion->prepare("UPDATE productos SET stock = stock - ? WHERE id = ? AND id_negocio = ?");
-                $stmt_stock_ing->bind_param("dii", $total_descuento_ingrediente, $ing_id, $id_negocio);
-                $stmt_stock_ing->execute(); $stmt_stock_ing->close();
+                descontarStockFEFO($conexion, $id_negocio, $ing_id, $total_descuento_ingrediente);
             }
         } else {
-            $stmt_stock->bind_param("dii", $cant, $prod_id, $id_negocio);
-            $stmt_stock->execute();
+            descontarStockFEFO($conexion, $id_negocio, $prod_id, $cant);
         }
         $stmt_check_combo->close();
     }
-    $stmt_detalle->close(); $stmt_stock->close();
+    $stmt_detalle->close();
 
     if ($abono_usd > 0 && strpos($metodo_pago, 'credito') !== false) {
         $metodo_real_del_abono = str_replace('credito_', '', $metodo_pago);
