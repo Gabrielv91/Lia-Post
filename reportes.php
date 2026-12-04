@@ -350,34 +350,44 @@ $res_abonos_crudos = $conexion->query("SELECT SUM(ha.monto_usd) as t_usd, SUM(IF
 $t_abonos_usd = $res_abonos_crudos['t_usd'] ?? 0;
 $t_abonos_bs = $res_abonos_crudos['t_bs'] ?? 0;
 
+// Estructura de cajas con seguimiento separado de ENTRADAS (in) y SALIDAS (out)
 $caja = [
-    'pago_movil'       => ['nombre' => '📱 PAGO MÓVIL', 'usd' => 0, 'bs' => 0, 'tipo' => 'bs', 'color' => '#3b82f6'],
-    'transferencia_bs' => ['nombre' => '🏦 TRANSF. BS', 'usd' => 0, 'bs' => 0, 'tipo' => 'bs', 'color' => '#0284c7'],
-    'biopago'          => ['nombre' => '👆 BIOPAGO', 'usd' => 0, 'bs' => 0, 'tipo' => 'bs', 'color' => '#2563eb'],
-    'efectivo_bs'      => ['nombre' => '💵 EFECTIVO BS', 'usd' => 0, 'bs' => 0, 'tipo' => 'bs', 'color' => '#1e40af'],
-    'punto_venta'      => ['nombre' => '💳 PUNTO VENTA', 'usd' => 0, 'bs' => 0, 'tipo' => 'bs', 'color' => '#475569'],
-    'efectivo_usd'     => ['nombre' => '💵 EFECTIVO USD', 'usd' => 0, 'bs' => 0, 'tipo' => 'usd', 'color' => '#10b981'],
-    'trueque'          => ['nombre' => '📦 TRUEQUES', 'usd' => 0, 'bs' => 0, 'tipo' => 'usd', 'color' => '#d97706'],
-    'otro'             => ['nombre' => '💳 OTROS / ZELLE', 'usd' => 0, 'bs' => 0, 'tipo' => 'usd', 'color' => '#94a3b8']
+    'pago_movil'       => ['nombre' => '📱 PAGO MÓVIL', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'bs', 'color' => '#3b82f6'],
+    'transferencia_bs' => ['nombre' => '🏦 TRANSF. BS', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'bs', 'color' => '#0284c7'],
+    'biopago'          => ['nombre' => '👆 BIOPAGO', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'bs', 'color' => '#2563eb'],
+    'efectivo_bs'      => ['nombre' => '💵 EFECTIVO BS', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'bs', 'color' => '#1e40af'],
+    'punto_venta'      => ['nombre' => '💳 PUNTO VENTA', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'bs', 'color' => '#475569'],
+    'efectivo_usd'     => ['nombre' => '💵 EFECTIVO USD', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'usd', 'color' => '#10b981'],
+    'trueque'          => ['nombre' => '📦 TRUEQUES', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'usd', 'color' => '#d97706'],
+    'otro'             => ['nombre' => '💳 OTROS / ZELLE', 'usd' => 0, 'bs' => 0, 'in_usd' => 0, 'out_usd' => 0, 'in_bs' => 0, 'out_bs' => 0, 'tipo' => 'usd', 'color' => '#94a3b8']
 ];
+
+function registrarEnCaja(&$caja, $metodo, $usd, $bs, $es_salida = false) {
+    $dest = isset($caja[$metodo]) ? $metodo : 'otro';
+    if ($es_salida) {
+        $caja[$dest]['usd']     -= $usd;
+        $caja[$dest]['bs']      -= $bs;
+        $caja[$dest]['out_usd'] += $usd;
+        $caja[$dest]['out_bs']  += $bs;
+    } else {
+        $caja[$dest]['usd']    += $usd;
+        $caja[$dest]['bs']     += $bs;
+        $caja[$dest]['in_usd'] += $usd;
+        $caja[$dest]['in_bs']  += $bs;
+    }
+}
 
 $r_v = $conexion->query("SELECT metodo_pago, total_usd, total_bs, mixto_usd, mixto_efec_bs, mixto_pm_bs, mixto_pv_bs, mixto_bp_bs, mixto_otro_usd, billete_recibido_usd, recibido_bs, vuelto_entregado_bs, vuelto_entregado_usd, metodo_vuelto FROM ventas v WHERE $where_sql_ventas AND metodo_pago NOT LIKE 'credito%'");
 if ($r_v) {
     while($row = $r_v->fetch_assoc()){
         $m = strtolower(trim($row['metodo_pago']));
         if ($m == 'mixto') {
-            $caja['efectivo_usd']['usd'] += floatval($row['mixto_usd']);
-            $caja['efectivo_usd']['bs']  += floatval($row['mixto_usd'] * $tasa_actual);
-            $caja['efectivo_bs']['bs']   += floatval($row['mixto_efec_bs']);
-            $caja['efectivo_bs']['usd']  += floatval($row['mixto_efec_bs'] / $tasa_actual);
-            $caja['pago_movil']['bs']    += floatval($row['mixto_pm_bs']);
-            $caja['pago_movil']['usd']   += floatval($row['mixto_pm_bs'] / $tasa_actual);
-            $caja['punto_venta']['bs']   += floatval($row['mixto_pv_bs']);
-            $caja['punto_venta']['usd']  += floatval($row['mixto_pv_bs'] / $tasa_actual);
-            $caja['biopago']['bs']       += floatval($row['mixto_bp_bs']);
-            $caja['biopago']['usd']      += floatval($row['mixto_bp_bs'] / $tasa_actual);
-            $caja['otro']['usd']         += floatval($row['mixto_otro_usd']);
-            $caja['otro']['bs']          += floatval($row['mixto_otro_usd'] * $tasa_actual);
+            if (floatval($row['mixto_usd']) > 0)      registrarEnCaja($caja, 'efectivo_usd', floatval($row['mixto_usd']), floatval($row['mixto_usd']) * $tasa_actual, false);
+            if (floatval($row['mixto_efec_bs']) > 0)  registrarEnCaja($caja, 'efectivo_bs', floatval($row['mixto_efec_bs']) / $tasa_actual, floatval($row['mixto_efec_bs']), false);
+            if (floatval($row['mixto_pm_bs']) > 0)    registrarEnCaja($caja, 'pago_movil', floatval($row['mixto_pm_bs']) / $tasa_actual, floatval($row['mixto_pm_bs']), false);
+            if (floatval($row['mixto_pv_bs']) > 0)    registrarEnCaja($caja, 'punto_venta', floatval($row['mixto_pv_bs']) / $tasa_actual, floatval($row['mixto_pv_bs']), false);
+            if (floatval($row['mixto_bp_bs']) > 0)    registrarEnCaja($caja, 'biopago', floatval($row['mixto_bp_bs']) / $tasa_actual, floatval($row['mixto_bp_bs']), false);
+            if (floatval($row['mixto_otro_usd']) > 0) registrarEnCaja($caja, 'otro', floatval($row['mixto_otro_usd']), floatval($row['mixto_otro_usd']) * $tasa_actual, false);
         } else {
             $billete = floatval($row['billete_recibido_usd'] ?? 0);
             $rec_bs_db = floatval($row['recibido_bs'] ?? 0);
@@ -386,28 +396,25 @@ if ($r_v) {
             $metodo_v = strtolower(trim($row['metodo_vuelto'] ?? 'usd'));
 
             if ($billete > floatval($row['total_usd']) && $m == 'efectivo_usd') {
-                $caja['efectivo_usd']['usd'] += $billete;
-                $caja['efectivo_usd']['bs']  += ($billete * $tasa_actual);
-                if ($v_usd > 0) { $caja['efectivo_usd']['usd'] -= $v_usd; $caja['efectivo_usd']['bs'] -= ($v_usd * $tasa_actual); }
+                registrarEnCaja($caja, 'efectivo_usd', $billete, $billete * $tasa_actual, false);
+                if ($v_usd > 0) registrarEnCaja($caja, 'efectivo_usd', $v_usd, $v_usd * $tasa_actual, true);
                 if ($v_bs > 0) {
-                    if ($metodo_v == 'pago_movil') { $caja['pago_movil']['bs'] -= $v_bs; $caja['pago_movil']['usd'] -= ($v_bs / $tasa_actual); }
-                    else { $caja['efectivo_bs']['bs'] -= $v_bs; $caja['efectivo_bs']['usd'] -= ($v_bs / $tasa_actual); }
+                    $dest_v = ($metodo_v == 'pago_movil') ? 'pago_movil' : 'efectivo_bs';
+                    registrarEnCaja($caja, $dest_v, $v_bs / $tasa_actual, $v_bs, true);
                 }
             } elseif (in_array($m, ['efectivo_bs', 'pago_movil', 'punto_venta', 'biopago']) && ($v_usd > 0 || $v_bs > 0 || $rec_bs_db > floatval($row['total_bs']))) {
                 $excedente_bs = ($v_usd * $tasa_actual) + $v_bs;
                 $monto_real_bs = ($rec_bs_db > floatval($row['total_bs'])) ? $rec_bs_db : (floatval($row['total_bs']) + $excedente_bs);
 
-                $caja[$m]['bs']  += $monto_real_bs;
-                $caja[$m]['usd'] += ($tasa_actual > 0 ? ($monto_real_bs / $tasa_actual) : 0);
+                registrarEnCaja($caja, $m, ($tasa_actual > 0 ? ($monto_real_bs / $tasa_actual) : 0), $monto_real_bs, false);
 
-                if ($v_usd > 0) { $caja['efectivo_usd']['usd'] -= $v_usd; $caja['efectivo_usd']['bs'] -= ($v_usd * $tasa_actual); }
+                if ($v_usd > 0) registrarEnCaja($caja, 'efectivo_usd', $v_usd, $v_usd * $tasa_actual, true);
                 if ($v_bs > 0) {
-                    if ($metodo_v == 'pago_movil') { $caja['pago_movil']['bs'] -= $v_bs; $caja['pago_movil']['usd'] -= ($v_bs / $tasa_actual); }
-                    else { $caja['efectivo_bs']['bs'] -= $v_bs; $caja['efectivo_bs']['usd'] -= ($v_bs / $tasa_actual); }
+                    $dest_v = ($metodo_v == 'pago_movil') ? 'pago_movil' : 'efectivo_bs';
+                    registrarEnCaja($caja, $dest_v, $v_bs / $tasa_actual, $v_bs, true);
                 }
             } else {
-                if (isset($caja[$m])) { $caja[$m]['usd'] += floatval($row['total_usd']); $caja[$m]['bs'] += floatval($row['total_bs']); }
-                else { $caja['otro']['usd'] += floatval($row['total_usd']); $caja['otro']['bs'] += floatval($row['total_bs']); }
+                registrarEnCaja($caja, $m, floatval($row['total_usd']), floatval($row['total_bs']), false);
             }
         }
     }
@@ -417,8 +424,7 @@ $r_a = $conexion->query("SELECT ha.metodo_pago, SUM(ha.monto_usd) as usd, SUM(IF
 if ($r_a) {
     while($row = $r_a->fetch_assoc()){
         $m = str_replace('credito_', '', strtolower(trim($row['metodo_pago'])));
-        if (isset($caja[$m])) { $caja[$m]['usd'] += $row['usd']; $caja[$m]['bs'] += $row['bs']; }
-        else { $caja['otro']['usd'] += $row['usd']; $caja['otro']['bs'] += $row['bs']; }
+        registrarEnCaja($caja, $m, floatval($row['usd']), floatval($row['bs']), false);
     }
 }
 
@@ -482,8 +488,7 @@ if ($res_gastos) {
         else { $m_usd = $monto_crudo; $m_bs = $monto_crudo * $tasa_gasto; }
         $total_gastos_usd += $m_usd; $total_gastos_bs += $m_bs;
 
-        if (isset($caja[$m])) { $caja[$m]['usd'] -= $m_usd; $caja[$m]['bs'] -= $m_bs; }
-        else { $caja['otro']['usd'] -= $m_usd; $caja['otro']['bs'] -= $m_bs; }
+        registrarEnCaja($caja, $m, $m_usd, $m_bs, true);
 
         $cat = !empty($g['categoria']) ? trim($g['categoria']) : 'General';
         $sub_raw = !empty($g['subcategoria']) ? trim($g['subcategoria']) : trim($g['descripcion']);
@@ -542,13 +547,7 @@ if ($chk_ap_tbl && $chk_ap_tbl->num_rows > 0) {
             $total_pagos_prov_usd += $m_usd;
             $total_pagos_prov_bs  += $m_bs;
 
-            if (isset($caja[$m])) {
-                $caja[$m]['usd'] -= $m_usd;
-                $caja[$m]['bs']  -= $m_bs;
-            } else {
-                $caja['otro']['usd'] -= $m_usd;
-                $caja['otro']['bs']  -= $m_bs;
-            }
+            registrarEnCaja($caja, $m, $m_usd, $m_bs, true);
 
             $ap['tipo_registro']   = 'pago_proveedor';
             $ap['monto_usd_calc']  = $m_usd;
@@ -575,8 +574,7 @@ if ($res_ingresos) {
         else { $m_usd = $monto_crudo; $m_bs = $monto_crudo * $tasa_actual; }
         $total_ingresos_extra_usd += $m_usd; $total_ingresos_extra_bs += $m_bs;
 
-        if (isset($caja[$m])) { $caja[$m]['usd'] += $m_usd; $caja[$m]['bs'] += $m_bs; }
-        else { $caja['otro']['usd'] += $m_usd; $caja['otro']['bs'] += $m_bs; }
+        registrarEnCaja($caja, $m, $m_usd, $m_bs, false);
 
         $i['tipo_registro'] = 'ingreso_caja';
         $i['monto_usd_calc'] = $m_usd;
@@ -612,13 +610,26 @@ if ($vendedores) {
         .panel-filtros { background: white; padding: 1.5rem; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 1.5rem; display: flex; gap: 0.8rem; align-items: flex-end; flex-wrap: wrap; }
         .detalle-productos { font-size: 0.85rem; color: #475569; max-width: 300px; line-height: 1.4; }
         
-        .cajas-cuadre { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
-        .caja-monto { background: white; padding: 1.2rem; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); border-top: 4px solid; text-align: center; }
-        .caja-monto .titulo { font-size: 0.8rem; font-weight: bold; color: var(--texto-secundario); margin-bottom: 0.5rem; text-transform: uppercase; }
-        .caja-monto .monto-principal { font-size: 1.35rem; font-weight: bold; margin-bottom: 0.2rem; }
-        .caja-monto .monto-secundario { font-size: 0.85rem; color: #64748b; font-weight: bold; }
+        .cajas-cuadre { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .caja-monto { background: white; padding: 1.1rem 0.9rem; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); border-top: 4px solid; text-align: center; display: flex; flex-direction: column; justify-content: space-between; }
+        .caja-monto .titulo { font-size: 0.8rem; font-weight: bold; color: var(--texto-secundario); margin-bottom: 0.45rem; text-transform: uppercase; }
+        .caja-monto .monto-principal { font-size: 1.35rem; font-weight: bold; margin-bottom: 0.15rem; }
+        .caja-monto .monto-secundario { font-size: 0.82rem; color: #64748b; font-weight: bold; }
         .caja-monto.bs { border-color: #3b82f6; } .caja-monto.bs .monto-principal { color: #1e3a8a; }
         .caja-monto.usd { border-color: #10b981; } .caja-monto.usd .monto-principal { color: #065f46; }
+        .flujo-mini { margin-top: 0.6rem; padding-top: 0.45rem; border-top: 1px dashed #e2e8f0; display: flex; justify-content: space-between; gap: 6px; font-size: 0.74rem; font-weight: bold; }
+        .flujo-in { color: #059669; }
+        .flujo-out { color: #dc2626; }
+
+        .barra-filtro-flujo { background: white; padding: 0.9rem 1.2rem; border-radius: 10px 10px 0 0; border-bottom: 1px solid #e2e8f0; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+        .grupo-pills { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
+        .btn-pill { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; padding: 0.42rem 0.85rem; border-radius: 20px; font-size: 0.82rem; font-weight: bold; cursor: pointer; transition: 0.15s; }
+        .btn-pill:hover { background: #e2e8f0; }
+        .btn-pill.activo { background: #1e3a8a; color: white; border-color: #1e3a8a; }
+        .btn-pill.in-usd.activo { background: #059669; border-color: #059669; }
+        .btn-pill.out-usd.activo { background: #dc2626; border-color: #dc2626; }
+        .btn-pill.in-bs.activo { background: #2563eb; border-color: #2563eb; }
+        .btn-pill.out-bs.activo { background: #b45309; border-color: #b45309; }
 
         .panel-resumen-gastos { background: white; padding: 1.2rem 1.5rem; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); border-left: 5px solid #ef4444; margin-bottom: 1.5rem; }
         .grid-cat-gastos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; margin-top: 0.8rem; }
@@ -763,34 +774,51 @@ if ($vendedores) {
                 <h3 style="margin-bottom: 1rem; color: var(--texto-secundario);">💰 Resumen de Dinero y Ganancias</h3>
 
                 <?php 
-                $suma_total_bolivares = 0; $suma_total_dolares = 0; $suma_total_trueques = 0;
+                $suma_total_bolivares = 0; $suma_in_bolivares = 0; $suma_out_bolivares = 0;
+                $suma_total_dolares   = 0; $suma_in_dolares   = 0; $suma_out_dolares   = 0;
+                $suma_total_trueques  = 0;
+
                 foreach($caja as $key => $datos) {
-                    if ($key == 'trueque') $suma_total_trueques += $datos['usd'];
-                    elseif ($datos['tipo'] == 'bs') $suma_total_bolivares += $datos['bs'];
-                    else $suma_total_dolares += $datos['usd'];
+                    if ($key == 'trueque') {
+                        $suma_total_trueques += $datos['usd'];
+                    } elseif ($datos['tipo'] == 'bs') {
+                        $suma_total_bolivares += $datos['bs'];
+                        $suma_in_bolivares    += $datos['in_bs'];
+                        $suma_out_bolivares   += $datos['out_bs'];
+                    } else {
+                        $suma_total_dolares += $datos['usd'];
+                        $suma_in_dolares    += $datos['in_usd'];
+                        $suma_out_dolares   += $datos['out_usd'];
+                    }
                 }
                 ?>
                 <div style="display: flex; gap: 1rem; margin-bottom: 1.5rem; flex-wrap: wrap;">
-                    <div style="background: linear-gradient(135deg, #1e3a8a, #3b82f6); color: white; padding: 1.5rem; border-radius: 10px; flex: 1; min-width: 200px; box-shadow: 0 4px 10px rgba(59,130,246,0.3);">
-                        <div style="font-size: 0.85rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.5rem;">🇻🇪 Total Bs en Caja</div>
-                        <div style="font-size: 2rem; font-weight: bold;"><?php echo number_format($suma_total_bolivares, 2, ',', '.'); ?> Bs</div>
-                        <div style="font-size: 0.75rem; opacity: 0.9; margin-top: 0.5rem;">(PM + Transf. + Biopago + Efec. Bs + P. Venta)</div>
+                    <div style="background: linear-gradient(135deg, #1e3a8a, #3b82f6); color: white; padding: 1.4rem; border-radius: 10px; flex: 1; min-width: 210px; box-shadow: 0 4px 10px rgba(59,130,246,0.3);">
+                        <div style="font-size: 0.82rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.4rem;">🇻🇪 Total Bs en Caja (Neto)</div>
+                        <div style="font-size: 1.85rem; font-weight: bold;"><?php echo number_format($suma_total_bolivares, 2, ',', '.'); ?> Bs</div>
+                        <div style="margin-top: 0.55rem; padding-top: 0.45rem; border-top: 1px solid rgba(255,255,255,0.25); font-size: 0.8rem; display: flex; justify-content: space-between; gap: 8px;">
+                            <span>⬆ Entró: <strong>+<?php echo number_format($suma_in_bolivares, 2, ',', '.'); ?></strong></span>
+                            <span>⬇ Salió: <strong>-<?php echo number_format($suma_out_bolivares, 2, ',', '.'); ?></strong></span>
+                        </div>
                     </div>
-                    <div style="background: linear-gradient(135deg, #064e3b, #10b981); color: white; padding: 1.5rem; border-radius: 10px; flex: 1; min-width: 200px; box-shadow: 0 4px 10px rgba(16,185,129,0.3);">
-                        <div style="font-size: 0.85rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.5rem;">💵 Total $ en Caja</div>
-                        <div style="font-size: 2rem; font-weight: bold;">$<?php echo number_format($suma_total_dolares, 2); ?></div>
-                        <div style="font-size: 0.75rem; opacity: 0.9; margin-top: 0.5rem;">(Efectivo USD + Otros/Zelle)</div>
+                    <div style="background: linear-gradient(135deg, #064e3b, #10b981); color: white; padding: 1.4rem; border-radius: 10px; flex: 1; min-width: 210px; box-shadow: 0 4px 10px rgba(16,185,129,0.3);">
+                        <div style="font-size: 0.82rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.4rem;">💵 Total $ en Caja (Neto)</div>
+                        <div style="font-size: 1.85rem; font-weight: bold;">$<?php echo number_format($suma_total_dolares, 2); ?></div>
+                        <div style="margin-top: 0.55rem; padding-top: 0.45rem; border-top: 1px solid rgba(255,255,255,0.25); font-size: 0.8rem; display: flex; justify-content: space-between; gap: 8px;">
+                            <span>⬆ Entró: <strong>+$<?php echo number_format($suma_in_dolares, 2); ?></strong></span>
+                            <span>⬇ Salió: <strong>-$<?php echo number_format($suma_out_dolares, 2); ?></strong></span>
+                        </div>
                     </div>
-                    <div style="background: linear-gradient(135deg, #b45309, #d97706); color: white; padding: 1.5rem; border-radius: 10px; flex: 1; min-width: 200px; box-shadow: 0 4px 10px rgba(217,119,6,0.3);">
-                        <div style="font-size: 0.85rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.5rem;">📦 Total Trueques</div>
-                        <div style="font-size: 2rem; font-weight: bold;">$<?php echo number_format($suma_total_trueques, 2); ?></div>
+                    <div style="background: linear-gradient(135deg, #b45309, #d97706); color: white; padding: 1.4rem; border-radius: 10px; flex: 1; min-width: 190px; box-shadow: 0 4px 10px rgba(217,119,6,0.3);">
+                        <div style="font-size: 0.82rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.4rem;">📦 Total Trueques</div>
+                        <div style="font-size: 1.85rem; font-weight: bold;">$<?php echo number_format($suma_total_trueques, 2); ?></div>
                         <div style="font-size: 0.75rem; opacity: 0.9; margin-top: 0.5rem;">(Ingreso en Mercancía)</div>
                     </div>
-                    <div style="background: linear-gradient(135deg, #7c2d12, #f59e0b); color: white; padding: 1.5rem; border-radius: 10px; flex: 1; min-width: 200px; box-shadow: 0 4px 10px rgba(245,158,11,0.3);">
-                        <div style="font-size: 0.85rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.5rem;">📈 Mis Ganancias</div>
-                        <div style="font-size: 2rem; font-weight: bold;">$<?php echo number_format($ganancia_neta_usd, 2); ?></div>
-                        <div style="font-size: 1rem; font-weight: bold; margin-top: 0.2rem; opacity: 0.9;"><?php echo number_format($ganancia_neta_bs, 2, ',', '.'); ?> Bs</div>
-                        <div style="font-size: 0.75rem; opacity: 0.8; margin-top: 0.2rem;">(Precio Vendido - Costo)</div>
+                    <div style="background: linear-gradient(135deg, #7c2d12, #f59e0b); color: white; padding: 1.4rem; border-radius: 10px; flex: 1; min-width: 190px; box-shadow: 0 4px 10px rgba(245,158,11,0.3);">
+                        <div style="font-size: 0.82rem; font-weight: bold; text-transform: uppercase; opacity: 0.9; margin-bottom: 0.4rem;">📈 Mis Ganancias</div>
+                        <div style="font-size: 1.85rem; font-weight: bold;">$<?php echo number_format($ganancia_neta_usd, 2); ?></div>
+                        <div style="font-size: 0.95rem; font-weight: bold; margin-top: 0.2rem; opacity: 0.9;"><?php echo number_format($ganancia_neta_bs, 2, ',', '.'); ?> Bs</div>
+                        <div style="font-size: 0.72rem; opacity: 0.8; margin-top: 0.2rem;">(Precio Vendido - Costo)</div>
                     </div>
                 </div>
 
@@ -813,20 +841,44 @@ if ($vendedores) {
                 <div class="cajas-cuadre">
                     <?php foreach($caja as $key => $datos): ?>
                         <div class="caja-monto <?php echo $datos['tipo']; ?>" style="border-color: <?php echo $datos['color']; ?>">
-                            <div class="titulo"><?php echo $datos['nombre']; ?></div>
-                            <?php if($datos['tipo'] == 'bs'): ?>
-                                <div class="monto-principal" style="<?php echo $datos['bs'] < 0 ? 'color: red;' : ''; ?>"><?php echo number_format($datos['bs'], 2, ',', '.'); ?> Bs</div>
-                                <div class="monto-secundario" style="<?php echo $datos['usd'] < 0 ? 'color: red;' : ''; ?>">Ref: $<?php echo number_format($datos['usd'], 2); ?></div>
-                            <?php else: ?>
-                                <div class="monto-principal" style="<?php echo $datos['usd'] < 0 ? 'color: red;' : ''; ?>">$<?php echo number_format($datos['usd'], 2); ?></div>
-                                <div class="monto-secundario" style="<?php echo $datos['bs'] < 0 ? 'color: red;' : ''; ?>"><?php echo number_format($datos['bs'], 2, ',', '.'); ?> Bs</div>
-                            <?php endif; ?>
+                            <div>
+                                <div class="titulo"><?php echo $datos['nombre']; ?></div>
+                                <?php if($datos['tipo'] == 'bs'): ?>
+                                    <div class="monto-principal" style="<?php echo $datos['bs'] < 0 ? 'color: #dc2626;' : ''; ?>"><?php echo number_format($datos['bs'], 2, ',', '.'); ?> Bs</div>
+                                    <div class="monto-secundario" style="<?php echo $datos['usd'] < 0 ? 'color: #dc2626;' : ''; ?>">Ref: $<?php echo number_format($datos['usd'], 2); ?></div>
+                                <?php else: ?>
+                                    <div class="monto-principal" style="<?php echo $datos['usd'] < 0 ? 'color: #dc2626;' : ''; ?>">$<?php echo number_format($datos['usd'], 2); ?></div>
+                                    <div class="monto-secundario" style="<?php echo $datos['bs'] < 0 ? 'color: #dc2626;' : ''; ?>"><?php echo number_format($datos['bs'], 2, ',', '.'); ?> Bs</div>
+                                <?php endif; ?>
+                            </div>
+                            <div class="flujo-mini">
+                                <?php if($datos['tipo'] == 'bs'): ?>
+                                    <span class="flujo-in" title="Total entrado">⬆ +<?php echo number_format($datos['in_bs'], 2, ',', '.'); ?></span>
+                                    <span class="flujo-out" title="Total salido">⬇ -<?php echo number_format($datos['out_bs'], 2, ',', '.'); ?></span>
+                                <?php else: ?>
+                                    <span class="flujo-in" title="Total entrado">⬆ +$<?php echo number_format($datos['in_usd'], 2); ?></span>
+                                    <span class="flujo-out" title="Total salido">⬇ -$<?php echo number_format($datos['out_usd'], 2); ?></span>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     <?php endforeach; ?>
                 </div>
 
                 <div style="background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); overflow-x: auto;">
-                    <table class="tabla-inventario" style="margin: 0; width: 100%;">
+                    <!-- FILTRO RÁPIDO DE ENTRADAS Y SALIDAS EN $ Y BS -->
+                    <div class="barra-filtro-flujo">
+                        <div class="grupo-pills">
+                            <span style="font-size: 0.82rem; font-weight: bold; color: #64748b; margin-right: 4px;">Ver:</span>
+                            <button type="button" class="btn-pill activo" onclick="filtrarFlujoTabla('todos', this)">📋 Todos</button>
+                            <button type="button" class="btn-pill in-usd" onclick="filtrarFlujoTabla('in_usd', this)">💵 Entradas en $</button>
+                            <button type="button" class="btn-pill out-usd" onclick="filtrarFlujoTabla('out_usd', this)">💸 Salidas en $</button>
+                            <button type="button" class="btn-pill in-bs" onclick="filtrarFlujoTabla('in_bs', this)">🇻🇪 Entradas en Bs</button>
+                            <button type="button" class="btn-pill out-bs" onclick="filtrarFlujoTabla('out_bs', this)">🔻 Salidas en Bs</button>
+                        </div>
+                        <span id="contador-flujo-tabla" style="font-size: 0.82rem; font-weight: bold; color: #64748b;">Mostrando <?php echo count($movimientos); ?> registros</span>
+                    </div>
+
+                    <table class="tabla-inventario" id="tabla-movimientos" style="margin: 0; width: 100%;">
                         <thead>
                             <tr>
                                 <th>Acción</th>
@@ -857,6 +909,29 @@ if ($vendedores) {
                                         elseif ($metodo_limpio == 'credito') { $ingreso_usd = 0; $ingreso_bs = 0; }
                                         else { $ingreso_usd = $mov['total_usd']; $ingreso_bs = $mov['total_bs']; }
                                     }
+
+                                    // Etiquetas de flujo para el filtro rápido (Entradas/Salidas en $ y Bs)
+                                    $flujos_row = [];
+                                    if ($es_gasto || $es_prov) {
+                                        $flujos_row[] = $es_moneda_bs ? 'out_bs' : 'out_usd';
+                                    } elseif ($es_ingreso) {
+                                        $flujos_row[] = $es_moneda_bs ? 'in_bs' : 'in_usd';
+                                    } elseif ($es_abono) {
+                                        if ($metodo_limpio != 'descuento' && $metodo_limpio != 'credito_trueque') {
+                                            $flujos_row[] = $es_moneda_bs ? 'in_bs' : 'in_usd';
+                                        }
+                                    } else {
+                                        if ($metodo_limpio == 'mixto' || $metodo_limpio == 'credito_mixto') {
+                                            if (floatval($mov['mixto_usd'] ?? 0) > 0 || floatval($mov['mixto_otro_usd'] ?? 0) > 0) $flujos_row[] = 'in_usd';
+                                            if (floatval($mov['mixto_efec_bs'] ?? 0) > 0 || floatval($mov['mixto_pm_bs'] ?? 0) > 0 || floatval($mov['mixto_pv_bs'] ?? 0) > 0 || floatval($mov['mixto_bp_bs'] ?? 0) > 0) $flujos_row[] = 'in_bs';
+                                        } elseif ($metodo_limpio != 'credito') {
+                                            $flujos_row[] = $es_moneda_bs ? 'in_bs' : 'in_usd';
+                                        }
+                                        if (floatval($mov['vuelto_entregado_usd'] ?? 0) > 0) $flujos_row[] = 'out_usd';
+                                        if (floatval($mov['vuelto_entregado_bs'] ?? 0) > 0)  $flujos_row[] = 'out_bs';
+                                    }
+                                    $data_flujos = implode(' ', array_unique($flujos_row));
+
                                     $bg_fila = '';
                                     if ($es_abono && $metodo_limpio == 'descuento') $bg_fila = 'background-color: #f3e8ff;';
                                     elseif ($es_abono) $bg_fila = 'background-color: #f8fafc;';
@@ -864,7 +939,7 @@ if ($vendedores) {
                                     elseif ($es_prov)  $bg_fila = 'background-color: #fff7ed;';
                                     elseif ($es_ingreso) $bg_fila = 'background-color: #f0fdf4;';
                                 ?>
-                                    <tr style="border-bottom: 1px solid #f1f5f9; <?php echo $bg_fila; ?>">
+                                    <tr class="fila-mov" data-flujos="<?php echo $data_flujos; ?>" style="border-bottom: 1px solid #f1f5f9; <?php echo $bg_fila; ?>">
                                         <td style="font-weight: bold; text-align: center;">
                                             <?php if ($es_prov): ?>
                                                 <div style="color: #b45309; background: #fef3c7; padding: 0.3rem 0.6rem; border-radius: 4px; border: 1px solid #fde68a; display: inline-block; font-size: 0.82rem; font-weight: bold;">🏢 Pago Prov.</div>
@@ -1251,9 +1326,18 @@ if ($vendedores) {
         <div class="ticket-divider"></div>
         <p class="ticket-bold" style="margin-top: 10px;">DESGLOSE POR CAJA / MÉTODO</p>
         <table class="ticket-table">
-            <?php foreach($caja as $key => $datos): if($datos['usd'] != 0 || $datos['bs'] != 0): ?>
+            <?php foreach($caja as $key => $datos): if($datos['usd'] != 0 || $datos['bs'] != 0 || $datos['in_usd'] > 0 || $datos['out_usd'] > 0): ?>
                 <tr>
-                    <td><?php echo $datos['nombre']; ?><br><span style="font-size: 11px;"><?php echo ($datos['tipo'] == 'bs') ? 'Ref: $' . number_format($datos['usd'], 2) : number_format($datos['bs'], 2, ',', '.') . ' Bs'; ?></span></td>
+                    <td>
+                        <?php echo $datos['nombre']; ?><br>
+                        <span style="font-size: 11px;">
+                            <?php if($datos['tipo'] == 'bs'): ?>
+                                In:+<?php echo number_format($datos['in_bs'], 2, ',', '.'); ?> Out:-<?php echo number_format($datos['out_bs'], 2, ',', '.'); ?>
+                            <?php else: ?>
+                                In:+$<?php echo number_format($datos['in_usd'], 2); ?> Out:-$<?php echo number_format($datos['out_usd'], 2); ?>
+                            <?php endif; ?>
+                        </span>
+                    </td>
                     <td><?php echo ($datos['tipo'] == 'bs') ? number_format($datos['bs'], 2, ',', '.') . ' Bs' : '$' . number_format($datos['usd'], 2); ?></td>
                 </tr>
             <?php endif; endforeach; ?>
@@ -1261,7 +1345,9 @@ if ($vendedores) {
         <div class="ticket-divider"></div>
         <p class="ticket-bold" style="font-size: 14px; text-align: center; margin-top: 10px;">TOTAL NETO EN CAJA</p>
         <div class="ticket-flex ticket-bold" style="font-size: 14px;"><span>BOLÍVARES:</span><span><?php echo number_format($suma_total_bolivares, 2, ',', '.'); ?> Bs</span></div>
-        <div class="ticket-flex ticket-bold" style="font-size: 14px; margin-bottom: 10px;"><span>DÓLARES:</span><span>$<?php echo number_format($suma_total_dolares, 2); ?></span></div>
+        <div class="ticket-flex" style="font-size: 11px;"><span>(In:+<?php echo number_format($suma_in_bolivares, 2, ',', '.'); ?> / Out:-<?php echo number_format($suma_out_bolivares, 2, ',', '.'); ?>)</span></div>
+        <div class="ticket-flex ticket-bold" style="font-size: 14px; margin-top: 6px;"><span>DÓLARES:</span><span>$<?php echo number_format($suma_total_dolares, 2); ?></span></div>
+        <div class="ticket-flex" style="font-size: 11px; margin-bottom: 10px;"><span>(In:+$<?php echo number_format($suma_in_dolares, 2); ?> / Out:-$<?php echo number_format($suma_out_dolares, 2); ?>)</span></div>
         <div class="ticket-flex ticket-bold" style="font-size: 14px; margin-bottom: 30px; color: #555;"><span>TRUEQUES (Especie):</span><span>$<?php echo number_format($suma_total_trueques, 2); ?></span></div>
         <div class="ticket-text-center" style="margin-top: 40px;">
             <p>_______________________</p><p>Firma Cajero</p>
@@ -1330,11 +1416,20 @@ if ($vendedores) {
             </div>
             <div class="rep-box">
                 <h4>Resultados Netos en Caja</h4>
-                <?php foreach($caja as $datos): if($datos['usd'] != 0 || $datos['bs'] != 0): ?>
-                    <div class="rep-linea"><span><?php echo trim(preg_replace('/[^\p{L}\p{N}\s\/\.]/u', '', $datos['nombre'])); ?>:</span><span><?php echo ($datos['tipo'] == 'bs') ? number_format($datos['bs'], 2, ',', '.') . ' Bs' : '$' . number_format($datos['usd'], 2); ?></span></div>
+                <?php foreach($caja as $datos): if($datos['usd'] != 0 || $datos['bs'] != 0 || $datos['in_usd'] > 0 || $datos['out_usd'] > 0): ?>
+                    <div class="rep-linea">
+                        <span><?php echo trim(preg_replace('/[^\p{L}\p{N}\s\/\.]/u', '', $datos['nombre'])); ?>:</span>
+                        <span>
+                            <?php if($datos['tipo'] == 'bs'): ?>
+                                <?php echo number_format($datos['bs'], 2, ',', '.'); ?> Bs (In: +<?php echo number_format($datos['in_bs'], 2, ',', '.'); ?> / Out: -<?php echo number_format($datos['out_bs'], 2, ',', '.'); ?>)
+                            <?php else: ?>
+                                $<?php echo number_format($datos['usd'], 2); ?> (In: +$<?php echo number_format($datos['in_usd'], 2); ?> / Out: -$<?php echo number_format($datos['out_usd'], 2); ?>)
+                            <?php endif; ?>
+                        </span>
+                    </div>
                 <?php endif; endforeach; ?>
-                <div class="rep-linea total"><span>TOTAL BOLÍVARES:</span><span><?php echo number_format($suma_total_bolivares, 2, ',', '.'); ?> Bs</span></div>
-                <div class="rep-linea total"><span>TOTAL DÓLARES:</span><span>$<?php echo number_format($suma_total_dolares, 2); ?></span></div>
+                <div class="rep-linea total"><span>TOTAL BOLÍVARES (NETO):</span><span><?php echo number_format($suma_total_bolivares, 2, ',', '.'); ?> Bs</span></div>
+                <div class="rep-linea total"><span>TOTAL DÓLARES (NETO):</span><span>$<?php echo number_format($suma_total_dolares, 2); ?></span></div>
             </div>
         </div>
         <div class="rep-firmas"><div>Firma Responsable / Cajero</div><div>Firma Administración / Gerencia</div></div>
@@ -1343,6 +1438,24 @@ if ($vendedores) {
     <script>
         const mapaConceptosGastos = <?php echo json_encode($mapa_conceptos, JSON_UNESCAPED_UNICODE); ?>;
         const tasaBcvNegocio = <?php echo json_encode(floatval($tasa_actual)); ?>;
+
+        function filtrarFlujoTabla(tipo, boton) {
+            document.querySelectorAll('.btn-pill').forEach(b => b.classList.remove('activo'));
+            if (boton) boton.classList.add('activo');
+
+            const filas = document.querySelectorAll('#tabla-movimientos tbody tr.fila-mov');
+            let visibles = 0;
+
+            filas.forEach(fila => {
+                const flujos = (fila.getAttribute('data-flujos') || '').split(' ').filter(Boolean);
+                const mostrar = (tipo === 'todos') || flujos.includes(tipo);
+                fila.style.display = mostrar ? '' : 'none';
+                if (mostrar) visibles++;
+            });
+
+            const contador = document.getElementById('contador-flujo-tabla');
+            if (contador) contador.innerText = `Mostrando ${visibles} registro${visibles === 1 ? '' : 's'}`;
+        }
 
         function imprimirCuadre() {
             document.getElementById('estilo-pagina-print').innerHTML = '@page { margin: 0mm; size: 80mm 297mm; }';
