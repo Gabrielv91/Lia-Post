@@ -1324,6 +1324,23 @@ if ($vendedores) {
         <div class="ticket-flex"><span>Gastos Extra:</span><span>-$<?php echo number_format($total_gastos_usd, 2); ?></span></div>
         <div class="ticket-flex"><span>Pagos Proveedores:</span><span>-$<?php echo number_format($total_pagos_prov_usd, 2); ?></span></div>
         <div class="ticket-divider"></div>
+
+        <?php if (!empty($resumen_gastos)): ?>
+            <p class="ticket-bold" style="margin-top: 6px;">DETALLE DE GASTOS</p>
+            <?php foreach ($resumen_gastos as $cat_nombre => $cat_datos): ?>
+                <div class="ticket-bold" style="margin-top: 5px; font-size: 12px;">
+                    <?php echo htmlspecialchars(mb_strtoupper($cat_nombre, 'UTF-8')); ?> ($<?php echo number_format($cat_datos['total_usd'], 2); ?>)
+                </div>
+                <?php foreach ($cat_datos['items'] as $sub_datos): ?>
+                    <div class="ticket-flex" style="font-size: 12px;">
+                        <span>- <?php echo htmlspecialchars($sub_datos['label']); ?> (<?php echo $sub_datos['veces']; ?>)</span>
+                        <span>$<?php echo number_format($sub_datos['usd'], 2); ?></span>
+                    </div>
+                <?php endforeach; ?>
+            <?php endforeach; ?>
+            <div class="ticket-divider"></div>
+        <?php endif; ?>
+
         <p class="ticket-bold" style="margin-top: 10px;">DESGLOSE POR CAJA / MÉTODO</p>
         <table class="ticket-table">
             <?php foreach($caja as $key => $datos): if($datos['usd'] != 0 || $datos['bs'] != 0 || $datos['in_usd'] > 0 || $datos['out_usd'] > 0): ?>

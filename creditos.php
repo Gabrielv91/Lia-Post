@@ -61,22 +61,27 @@ if ($es_admin && isset($_POST['crear_credito_manual'])) {
     $usuario_id = intval($_SESSION['usuario_id']);
 
     if ($cliente_id > 0 && $monto_ingresado > 0) {
-        if ($moneda_manual === 'bs' && $tasa > 0) {
-            $monto_usd = round($monto_ingresado / $tasa, 2);
+        $obs_final = "[$tipo_manual]";
+        if ($detalle_manual !== '') $obs_final .= " " . $detalle_manual;
+
+        if ($moneda_manual === 'bs') {
+            $tipo_tasa_manual = $_POST['manual_tipo_tasa'] ?? 'bcv';
+            $tasa_custom = floatval($_POST['manual_tasa_custom'] ?? 0);
+            $tasa_usar = ($tipo_tasa_manual === 'manual' && $tasa_custom > 0) ? $tasa_custom : $tasa;
+
+            $monto_usd = ($tasa_usar > 0) ? round($monto_ingresado / $tasa_usar, 2) : 0;
             $monto_bs  = round($monto_ingresado, 2);
+            $obs_final .= " (Tasa ref: " . number_format($tasa_usar, 2, '.', '') . " Bs)";
         } else {
+            $tasa_usar = $tasa;
             $monto_usd = round($monto_ingresado, 2);
             $monto_bs  = round($monto_ingresado * $tasa, 2);
         }
 
         $fecha_sql = ($fecha_raw !== '') ? date('Y-m-d H:i:s', strtotime(str_replace('T', ' ', $fecha_raw))) : date('Y-m-d H:i:s');
 
-        $obs_final = "[$tipo_manual]";
-        if ($detalle_manual !== '') $obs_final .= " " . $detalle_manual;
-        $obs_final .= " (Tasa ref: " . number_format($tasa, 2, '.', '') . " Bs)";
-
         $stmt_man = $conexion->prepare("INSERT INTO ventas (id_negocio, cliente_id, usuario_id, fecha, total_usd, total_bs, metodo_pago, abono_usd, deuda_usd, tasa_aplicada, observaciones) VALUES (?, ?, ?, ?, ?, ?, 'credito', 0, ?, ?, ?)");
-        $stmt_man->bind_param("iiisdddds", $id_negocio, $cliente_id, $usuario_id, $fecha_sql, $monto_usd, $monto_bs, $monto_usd, $tasa, $obs_final);
+        $stmt_man->bind_param("iiisdddds", $id_negocio, $cliente_id, $usuario_id, $fecha_sql, $monto_usd, $monto_bs, $monto_usd, $tasa_usar, $obs_final);
         if ($stmt_man->execute()) {
             $_SESSION['flash_creditos'] = "Crédito manual / préstamo por $" . number_format($monto_usd, 2) . " registrado correctamente.";
         }
@@ -99,10 +104,15 @@ if ($es_admin && isset($_POST['editar_credito_manual'])) {
         $es_manual_real = ($chk_det && intval($chk_det->fetch_assoc()['c']) === 0);
 
         if ($es_manual_real) {
-            if ($moneda_manual === 'bs' && $tasa > 0) {
-                $nuevo_total_usd = round($monto_ingresado / $tasa, 2);
+            if ($moneda_manual === 'bs') {
+                $tipo_tasa_edit = $_POST['edit_manual_tipo_tasa'] ?? 'bcv';
+                $tasa_custom_edit = floatval($_POST['edit_manual_tasa_custom'] ?? 0);
+                $tasa_usar_edit = ($tipo_tasa_edit === 'manual' && $tasa_custom_edit > 0) ? $tasa_custom_edit : $tasa;
+
+                $nuevo_total_usd = ($tasa_usar_edit > 0) ? round($monto_ingresado / $tasa_usar_edit, 2) : 0;
                 $nuevo_total_bs  = round($monto_ingresado, 2);
             } else {
+                $tasa_usar_edit = $tasa;
                 $nuevo_total_usd = round($monto_ingresado, 2);
                 $nuevo_total_bs  = round($monto_ingresado * $tasa, 2);
             }
@@ -113,8 +123,8 @@ if ($es_admin && isset($_POST['editar_credito_manual'])) {
 
             $fecha_sql = ($fecha_raw !== '') ? date('Y-m-d H:i:s', strtotime(str_replace('T', ' ', $fecha_raw))) : date('Y-m-d H:i:s');
 
-            $stmt_upd = $conexion->prepare("UPDATE ventas SET cliente_id = ?, fecha = ?, total_usd = ?, total_bs = ?, deuda_usd = ?, observaciones = ? WHERE id = ? AND id_negocio = ?");
-            $stmt_upd->bind_param("isdddsii", $cliente_id, $fecha_sql, $nuevo_total_usd, $nuevo_total_bs, $nueva_deuda_usd, $obs_nueva, $venta_id, $id_negocio);
+            $stmt_upd = $conexion->prepare("UPDATE ventas SET cliente_id = ?, fecha = ?, total_usd = ?, total_bs = ?, deuda_usd = ?, tasa_aplicada = ?, observaciones = ? WHERE id = ? AND id_negocio = ?");
+            $stmt_upd->bind_param("isddddsii", $cliente_id, $fecha_sql, $nuevo_total_usd, $nuevo_total_bs, $nueva_deuda_usd, $tasa_usar_edit, $obs_nueva, $venta_id, $id_negocio);
             if ($stmt_upd->execute()) {
                 $_SESSION['flash_creditos'] = "Crédito manual actualizado correctamente.";
             }
@@ -451,7 +461,7 @@ $gran_total_bs = $gran_total_usd * $tasa;
                         $desglose_arr = [];
 
                         $sql_tickets = "
-                            SELECT v.id, v.total_usd, v.deuda_usd, v.observaciones, v.foto_evidencia,
+                            SELECT v.id, v.total_usd, v.deuda_usd, v.tasa_aplicada, v.observaciones, v.foto_evidencia,
                                    DATE_FORMAT(v.fecha, '%d/%m/%Y %h:%i %p') as fecha_fmt,
                                    DATE_FORMAT(v.fecha, '%Y-%m-%dT%H:%i') as fecha_iso,
                                    GROUP_CONCAT(CONCAT(TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM dv.cantidad)), 'x ', p.nombre) SEPARATOR ', ') as productos_llevados
@@ -459,7 +469,7 @@ $gran_total_bs = $gran_total_usd * $tasa;
                             LEFT JOIN detalle_ventas dv ON v.id = dv.venta_id AND dv.id_negocio = $id_negocio
                             LEFT JOIN productos p ON dv.producto_id = p.id AND p.id_negocio = $id_negocio
                             WHERE v.cliente_id = $cli_id AND v.deuda_usd > 0 AND v.id_negocio = $id_negocio
-                            GROUP BY v.id, v.total_usd, v.deuda_usd, v.observaciones, v.foto_evidencia, v.fecha
+                            GROUP BY v.id, v.total_usd, v.deuda_usd, v.tasa_aplicada, v.observaciones, v.foto_evidencia, v.fecha
                             ORDER BY v.fecha ASC
                         ";
                         $q_tickets = $conexion->query($sql_tickets);
@@ -470,6 +480,7 @@ $gran_total_bs = $gran_total_usd * $tasa;
                                 $prods_txt = ($es_manual === '0') ? $t_wa['productos_llevados'] : '💵 Préstamo / Crédito Manual';
                                 $foto_txt  = $t_wa['foto_evidencia'] ?? '';
                                 $obs_txt   = $t_wa['observaciones'] ?? '';
+                                $tasa_tick = (isset($t_wa['tasa_aplicada']) && floatval($t_wa['tasa_aplicada']) > 0) ? floatval($t_wa['tasa_aplicada']) : $tasa;
 
                                 $desglose_arr[] = implode('☻', [
                                     $id_tick,
@@ -481,7 +492,8 @@ $gran_total_bs = $gran_total_usd * $tasa;
                                     $es_manual,
                                     $cli_id,
                                     $t_wa['total_usd'],
-                                    $t_wa['fecha_iso']
+                                    $t_wa['fecha_iso'],
+                                    $tasa_tick
                                 ]);
 
                                 $texto_wa .= "• Ticket #" . str_pad($id_tick, 5, '0', STR_PAD_LEFT) . " (del " . $t_wa['fecha_fmt'] . ")\n";
@@ -546,7 +558,7 @@ $gran_total_bs = $gran_total_usd * $tasa;
     <?php if ($es_admin): ?>
     <!-- MODAL: CRÉDITO MANUAL / PRÉSTAMO (SOLO ADMIN) -->
     <div id="modal-credito-manual" class="modal-fondo">
-        <div class="modal-caja" style="max-width: 480px; width: 100%; background: white; padding: 1.5rem; border-radius: 10px; border-top: 5px solid #f59e0b;">
+        <div class="modal-caja" style="max-width: 480px; width: 100%; max-height: 92vh; overflow-y: auto; background: white; padding: 1.5rem; border-radius: 10px; border-top: 5px solid #f59e0b;">
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--borde); padding-bottom: 0.6rem; margin-bottom: 1rem;">
                 <h3 style="margin: 0; color: #b45309;">➕ Registrar Crédito Manual / Préstamo</h3>
                 <button type="button" onclick="cerrarModal('modal-credito-manual')" style="background: none; border: none; font-size: 1.2rem; cursor: pointer;">✖</button>
@@ -574,17 +586,29 @@ $gran_total_bs = $gran_total_usd * $tasa;
                     </div>
                     <div>
                         <label style="font-weight: bold; font-size: 0.85rem; display: block; margin-bottom: 0.3rem;">Moneda</label>
-                        <select name="manual_moneda" id="manual-moneda" onchange="calcularPreviewManual()" style="width: 100%; box-sizing: border-box; padding: 0.7rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; font-weight: bold; font-size: 1rem;">
+                        <select name="manual_moneda" id="manual-moneda" onchange="toggleMonedaManual('nuevo')" style="width: 100%; box-sizing: border-box; padding: 0.7rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; font-weight: bold; font-size: 1rem;">
                             <option value="usd">USD ($)</option>
                             <option value="bs">Bs</option>
                         </select>
                     </div>
                 </div>
-                <div style="background: #eff6ff; border: 1px dashed #93c5fd; padding: 0.75rem; border-radius: 6px; margin-bottom: 0.9rem; text-align: center;">
-                    <div style="font-size: 0.8rem; color: #1e40af; font-weight: bold;">Equivalente a la tasa actual (<?php echo number_format($tasa, 2, '.', ''); ?> Bs):</div>
-                    <div style="font-size: 1.25rem; font-weight: bold; color: #1e3a8a; margin-top: 2px;">
-                        <span id="preview-manual-usd">$0.00</span>
-                        <span style="font-size: 0.9rem; color: #3b82f6;"> / <span id="preview-manual-bs">0,00 Bs</span></span>
+                <div id="bloque-tasa-manual" style="display: none;">
+                    <div style="margin-bottom: 0.9rem;">
+                        <label style="font-weight: bold; font-size: 0.85rem; display: block; margin-bottom: 0.3rem;">💱 Tasa a Aplicar</label>
+                        <select name="manual_tipo_tasa" id="manual-tipo-tasa" onchange="toggleTasaManual('nuevo')" style="width: 100%; box-sizing: border-box; padding: 0.65rem; border: 1px solid #cbd5e1; border-radius: 6px; background: white; font-size: 0.95rem;">
+                            <option value="bcv">🏛️ Tasa actual del sistema (<?php echo number_format($tasa, 2, '.', ''); ?> Bs)</option>
+                            <option value="manual">✏️ Otra tasa (Manual)</option>
+                        </select>
+                        <div id="div-manual-tasa-custom" style="display: none; margin-top: 0.5rem;">
+                            <input type="number" step="0.01" min="0.01" name="manual_tasa_custom" id="manual-tasa-custom" value="<?php echo number_format($tasa, 2, '.', ''); ?>" oninput="calcularPreviewManual()" placeholder="Escribe la tasa en Bs..." style="width: 100%; box-sizing: border-box; padding: 0.65rem; border: 1px solid #3b82f6; border-radius: 6px; font-size: 0.95rem; font-weight: bold;">
+                        </div>
+                    </div>
+                    <div style="background: #eff6ff; border: 1px dashed #93c5fd; padding: 0.75rem; border-radius: 6px; margin-bottom: 0.9rem; text-align: center;">
+                        <div style="font-size: 0.8rem; color: #1e40af; font-weight: bold;">Equivalente a la tasa seleccionada (<span id="label-tasa-manual"><?php echo number_format($tasa, 2, '.', ''); ?></span> Bs):</div>
+                        <div style="font-size: 1.25rem; font-weight: bold; color: #1e3a8a; margin-top: 2px;">
+                            <span id="preview-manual-usd">$0.00</span>
+                            <span style="font-size: 0.9rem; color: #3b82f6;"> / <span id="preview-manual-bs">0,00 Bs</span></span>
+                        </div>
                     </div>
                 </div>
                 <div style="margin-bottom: 0.9rem;">
@@ -605,7 +629,7 @@ $gran_total_bs = $gran_total_usd * $tasa;
 
     <!-- MODAL: EDITAR CRÉDITO MANUAL (SOLO ADMIN) -->
     <div id="modal-editar-credito-manual" class="modal-fondo" style="z-index: 1100;">
-        <div class="modal-caja" style="max-width: 480px; width: 100%; background: white; padding: 1.5rem; border-radius: 10px; border-top: 5px solid #3b82f6;">
+        <div class="modal-caja" style="max-width: 480px; width: 100%; max-height: 92vh; overflow-y: auto; background: white; padding: 1.5rem; border-radius: 10px; border-top: 5px solid #3b82f6;">
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--borde); padding-bottom: 0.6rem; margin-bottom: 1rem;">
                 <h3 style="margin: 0; color: #1e3a8a;">✏️ Editar Crédito Manual</h3>
                 <button type="button" onclick="cerrarModal('modal-editar-credito-manual')" style="background: none; border: none; font-size: 1.2rem; cursor: pointer;">✖</button>
@@ -626,17 +650,29 @@ $gran_total_bs = $gran_total_usd * $tasa;
                     </div>
                     <div>
                         <label style="font-weight: bold; font-size: 0.85rem; display: block; margin-bottom: 0.3rem;">Moneda</label>
-                        <select name="edit_manual_moneda" id="edit-manual-moneda" onchange="calcularPreviewEditManual()" style="width: 100%; box-sizing: border-box; padding: 0.7rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; font-weight: bold; font-size: 1rem;">
+                        <select name="edit_manual_moneda" id="edit-manual-moneda" onchange="toggleMonedaManual('edit')" style="width: 100%; box-sizing: border-box; padding: 0.7rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; font-weight: bold; font-size: 1rem;">
                             <option value="usd">USD ($)</option>
                             <option value="bs">Bs</option>
                         </select>
                     </div>
                 </div>
-                <div style="background: #eff6ff; border: 1px dashed #93c5fd; padding: 0.75rem; border-radius: 6px; margin-bottom: 0.9rem; text-align: center;">
-                    <div style="font-size: 0.8rem; color: #1e40af; font-weight: bold;">Equivalente a la tasa actual (<?php echo number_format($tasa, 2, '.', ''); ?> Bs):</div>
-                    <div style="font-size: 1.25rem; font-weight: bold; color: #1e3a8a; margin-top: 2px;">
-                        <span id="preview-edit-manual-usd">$0.00</span>
-                        <span style="font-size: 0.9rem; color: #3b82f6;"> / <span id="preview-edit-manual-bs">0,00 Bs</span></span>
+                <div id="bloque-tasa-edit-manual" style="display: none;">
+                    <div style="margin-bottom: 0.9rem;">
+                        <label style="font-weight: bold; font-size: 0.85rem; display: block; margin-bottom: 0.3rem;">💱 Tasa a Aplicar</label>
+                        <select name="edit_manual_tipo_tasa" id="edit-manual-tipo-tasa" onchange="toggleTasaManual('edit')" style="width: 100%; box-sizing: border-box; padding: 0.65rem; border: 1px solid #cbd5e1; border-radius: 6px; background: white; font-size: 0.95rem;">
+                            <option value="bcv">🏛️ Tasa actual del sistema (<?php echo number_format($tasa, 2, '.', ''); ?> Bs)</option>
+                            <option value="manual">✏️ Otra tasa (Manual)</option>
+                        </select>
+                        <div id="div-edit-manual-tasa-custom" style="display: none; margin-top: 0.5rem;">
+                            <input type="number" step="0.01" min="0.01" name="edit_manual_tasa_custom" id="edit-manual-tasa-custom" value="<?php echo number_format($tasa, 2, '.', ''); ?>" oninput="calcularPreviewEditManual()" placeholder="Escribe la tasa en Bs..." style="width: 100%; box-sizing: border-box; padding: 0.65rem; border: 1px solid #3b82f6; border-radius: 6px; font-size: 0.95rem; font-weight: bold;">
+                        </div>
+                    </div>
+                    <div style="background: #eff6ff; border: 1px dashed #93c5fd; padding: 0.75rem; border-radius: 6px; margin-bottom: 0.9rem; text-align: center;">
+                        <div style="font-size: 0.8rem; color: #1e40af; font-weight: bold;">Equivalente a la tasa seleccionada (<span id="label-tasa-edit-manual"><?php echo number_format($tasa, 2, '.', ''); ?></span> Bs):</div>
+                        <div style="font-size: 1.25rem; font-weight: bold; color: #1e3a8a; margin-top: 2px;">
+                            <span id="preview-edit-manual-usd">$0.00</span>
+                            <span style="font-size: 0.9rem; color: #3b82f6;"> / <span id="preview-edit-manual-bs">0,00 Bs</span></span>
+                        </div>
                     </div>
                 </div>
                 <div style="margin-bottom: 0.9rem;">
@@ -796,6 +832,57 @@ $gran_total_bs = $gran_total_usd * $tasa;
         function cerrarModal(id) { document.getElementById(id).style.display = 'none'; }
 
         // =========================================================================
+        // MONEDA Y SELECTOR DE TASA (SOLO APLICA CUANDO SE ELIGE BS)
+        // =========================================================================
+        function toggleMonedaManual(modo) {
+            const esNuevo = (modo === 'nuevo');
+            const selMoneda = document.getElementById(esNuevo ? 'manual-moneda' : 'edit-manual-moneda');
+            const bloqueTasa = document.getElementById(esNuevo ? 'bloque-tasa-manual' : 'bloque-tasa-edit-manual');
+            const inpCustom = document.getElementById(esNuevo ? 'manual-tasa-custom' : 'edit-manual-tasa-custom');
+            if (!selMoneda || !bloqueTasa) return;
+
+            if (selMoneda.value === 'bs') {
+                bloqueTasa.style.display = 'block';
+                toggleTasaManual(modo);
+            } else {
+                bloqueTasa.style.display = 'none';
+                if (inpCustom) inpCustom.required = false;
+            }
+        }
+
+        function toggleTasaManual(modo) {
+            const esNuevo = (modo === 'nuevo');
+            const selMoneda = document.getElementById(esNuevo ? 'manual-moneda' : 'edit-manual-moneda');
+            const selTipo = document.getElementById(esNuevo ? 'manual-tipo-tasa' : 'edit-manual-tipo-tasa');
+            const divCustom = document.getElementById(esNuevo ? 'div-manual-tasa-custom' : 'div-edit-manual-tasa-custom');
+            const inpCustom = document.getElementById(esNuevo ? 'manual-tasa-custom' : 'edit-manual-tasa-custom');
+            if (!selTipo || !divCustom || !inpCustom) return;
+
+            const esBs = (selMoneda && selMoneda.value === 'bs');
+            if (selTipo.value === 'manual') {
+                divCustom.style.display = 'block';
+                inpCustom.required = esBs;
+            } else {
+                divCustom.style.display = 'none';
+                inpCustom.required = false;
+                inpCustom.value = parseFloat(TASA_GLOBAL).toFixed(2);
+            }
+            if (esNuevo) calcularPreviewManual();
+            else calcularPreviewEditManual();
+        }
+
+        function obtenerTasaActivaManual(modo) {
+            const esNuevo = (modo === 'nuevo');
+            const selTipo = document.getElementById(esNuevo ? 'manual-tipo-tasa' : 'edit-manual-tipo-tasa');
+            const inpCustom = document.getElementById(esNuevo ? 'manual-tasa-custom' : 'edit-manual-tasa-custom');
+            if (selTipo && selTipo.value === 'manual') {
+                const val = parseFloat(inpCustom ? inpCustom.value : 0);
+                return (val > 0) ? val : 0;
+            }
+            return parseFloat(TASA_GLOBAL) || 0;
+        }
+
+        // =========================================================================
         // BUSCADOR AUTOCOMPLETE DE CLIENTES (NOMBRE O CÉDULA)
         // =========================================================================
         function filtrarClientesAutocomplete(tipo) {
@@ -805,7 +892,6 @@ $gran_total_bs = $gran_total_usd * $tasa;
             if (!inpTexto || !lista) return;
 
             const q = inpTexto.value.toLowerCase().trim();
-            // Si el usuario borra o modifica el texto, limpiamos el ID hasta que seleccione uno válido
             if (document.activeElement === inpTexto) {
                 inpId.value = '';
             }
@@ -864,6 +950,9 @@ $gran_total_bs = $gran_total_usd * $tasa;
             document.getElementById('lista-cli-manual').style.display = 'none';
             document.getElementById('manual-monto').value = '';
             document.getElementById('manual-moneda').value = 'usd';
+            document.getElementById('manual-tipo-tasa').value = 'bcv';
+            document.getElementById('manual-tasa-custom').value = parseFloat(TASA_GLOBAL).toFixed(2);
+            toggleMonedaManual('nuevo');
             const btn = document.getElementById('btn-guardar-manual');
             if (btn) { btn.disabled = false; btn.innerText = 'Guardar Crédito'; }
             calcularPreviewManual();
@@ -874,13 +963,15 @@ $gran_total_bs = $gran_total_usd * $tasa;
         function calcularPreviewManual() {
             const monto = parseFloat(document.getElementById('manual-monto').value) || 0;
             const moneda = document.getElementById('manual-moneda').value;
-            let usd = (moneda === 'bs' && TASA_GLOBAL > 0) ? (monto / TASA_GLOBAL) : monto;
-            let bs  = (moneda === 'bs') ? monto : (monto * TASA_GLOBAL);
+            const tasaActiva = obtenerTasaActivaManual('nuevo');
+            document.getElementById('label-tasa-manual').innerText = tasaActiva.toFixed(2);
+            let usd = (moneda === 'bs') ? (tasaActiva > 0 ? (monto / tasaActiva) : 0) : monto;
+            let bs  = (moneda === 'bs') ? monto : (monto * tasaActiva);
             document.getElementById('preview-manual-usd').innerText = '$' + usd.toFixed(2);
             document.getElementById('preview-manual-bs').innerText = bs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs';
         }
 
-        function abrirModalEditarCreditoManual(id, clienteId, totalUsd, fechaIso, obs) {
+        function abrirModalEditarCreditoManual(id, clienteId, totalUsd, fechaIso, obs, tasaAplicada) {
             cerrarModal('modal-detalles');
             const modal = document.getElementById('modal-editar-credito-manual');
             if (!modal) return;
@@ -895,6 +986,13 @@ $gran_total_bs = $gran_total_usd * $tasa;
             document.getElementById('edit-manual-moneda').value = 'usd';
             document.getElementById('edit-manual-fecha').value = fechaIso;
             document.getElementById('edit-manual-obs').value = obs;
+
+            const tasaGuardada = parseFloat(tasaAplicada) > 0 ? parseFloat(tasaAplicada) : parseFloat(TASA_GLOBAL);
+            const esManualTasa = Math.abs(tasaGuardada - parseFloat(TASA_GLOBAL)) > 0.01;
+            document.getElementById('edit-manual-tipo-tasa').value = esManualTasa ? 'manual' : 'bcv';
+            document.getElementById('edit-manual-tasa-custom').value = tasaGuardada.toFixed(2);
+            toggleMonedaManual('edit');
+
             const btn = document.getElementById('btn-guardar-edit-manual');
             if (btn) { btn.disabled = false; btn.innerText = 'Guardar Cambios'; }
             calcularPreviewEditManual();
@@ -904,8 +1002,10 @@ $gran_total_bs = $gran_total_usd * $tasa;
         function calcularPreviewEditManual() {
             const monto = parseFloat(document.getElementById('edit-manual-monto').value) || 0;
             const moneda = document.getElementById('edit-manual-moneda').value;
-            let usd = (moneda === 'bs' && TASA_GLOBAL > 0) ? (monto / TASA_GLOBAL) : monto;
-            let bs  = (moneda === 'bs') ? monto : (monto * TASA_GLOBAL);
+            const tasaActiva = obtenerTasaActivaManual('edit');
+            document.getElementById('label-tasa-edit-manual').innerText = tasaActiva.toFixed(2);
+            let usd = (moneda === 'bs') ? (tasaActiva > 0 ? (monto / tasaActiva) : 0) : monto;
+            let bs  = (moneda === 'bs') ? monto : (monto * tasaActiva);
             document.getElementById('preview-edit-manual-usd').innerText = '$' + usd.toFixed(2);
             document.getElementById('preview-edit-manual-bs').innerText = bs.toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' Bs';
         }
@@ -1038,13 +1138,14 @@ $gran_total_bs = $gran_total_usd * $tasa;
                         let cliId = partes[7] || '';
                         let totalUsd = partes[8] || deudaVenta;
                         let fechaIso = partes[9] || '';
+                        let tasaTick = partes[10] || TASA_GLOBAL;
                         let obsEscapada = obs.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 
                         let botonesManual = '';
                         if (ES_ADMIN && esManual) {
                             botonesManual = `
                                 <span class="ocultar-print" style="display:inline-flex; gap:6px; margin-left:8px; vertical-align:middle;">
-                                    <button type="button" onclick="abrirModalEditarCreditoManual(${idRaw}, ${cliId}, ${totalUsd}, '${fechaIso}', '${obsEscapada}')" style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px; cursor:pointer; padding:1px 6px; font-size:0.8rem;" title="Editar crédito manual">✏️</button>
+                                    <button type="button" onclick="abrirModalEditarCreditoManual(${idRaw}, ${cliId}, ${totalUsd}, '${fechaIso}', '${obsEscapada}', ${tasaTick})" style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px; cursor:pointer; padding:1px 6px; font-size:0.8rem;" title="Editar crédito manual">✏️</button>
                                     <form method="POST" style="margin:0; display:inline;" onsubmit="return confirm('⚠️ ¿Seguro que deseas ELIMINAR este crédito manual #${id}? Se borrará de la deuda del cliente.');">
                                         <input type="hidden" name="elim_manual_id" value="${idRaw}">
                                         <button type="submit" name="eliminar_credito_manual" style="background:#fef2f2; border:1px solid #fecaca; border-radius:4px; cursor:pointer; padding:1px 6px; font-size:0.8rem;" title="Eliminar crédito manual">🗑️</button>
