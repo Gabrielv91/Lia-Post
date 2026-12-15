@@ -522,6 +522,7 @@ if ($q_lotes) {
 
 $lista_productos_combo = [];
 $lista_combos_maestros = [];
+$productos_autocomplete = [];
 $resultado_productos = $conexion->query("SELECT p.*, prov.empresa as nombre_proveedor, fam.nombre as nombre_familia FROM productos p LEFT JOIN proveedores prov ON p.proveedor_id = prov.id AND prov.id_negocio = $id_negocio LEFT JOIN familias fam ON p.familia_id = fam.id AND fam.id_negocio = $id_negocio WHERE p.id_negocio = $id_negocio ORDER BY p.nombre ASC");
 
 if ($resultado_productos) {
@@ -530,6 +531,13 @@ if ($resultado_productos) {
             $lista_combos_maestros[] = $p;
         } else {
             $lista_productos_combo[] = $p;
+            $productos_autocomplete[] = [
+                'id' => intval($p['id']),
+                'codigo' => $p['codigo_barras'],
+                'nombre' => $p['nombre'],
+                'stock' => floatval($p['stock']),
+                'unidad' => $p['tipo_unidad']
+            ];
         }
     }
     $resultado_productos->data_seek(0);
@@ -611,6 +619,11 @@ $q_libro_mermas = $conexion->query("
         .card-libro { background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 1.8rem; overflow: hidden; }
         .card-libro-header { padding: 1rem 1.4rem; font-weight: bold; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; }
 
+        .ac-wrap { position: relative; }
+        .ac-lista { display: none; position: absolute; top: 100%; left: 0; right: 0; background: white; border: 1px solid #cbd5e1; border-top: none; border-radius: 0 0 6px 6px; max-height: 200px; overflow-y: auto; z-index: 1500; box-shadow: 0 6px 14px rgba(0,0,0,0.12); }
+        .ac-item { padding: 0.6rem 0.8rem; cursor: pointer; border-bottom: 1px solid #f1f5f9; font-size: 0.88rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .ac-item:hover { background: #eff6ff; color: #1e3a8a; }
+
         .solo-impresion-libros { display: none; }
 
         @media print {
@@ -665,6 +678,7 @@ $q_libro_mermas = $conexion->query("
 
             <div style="display: flex; gap: 0.8rem; margin-bottom: 1.5rem; flex-wrap: wrap;" class="ocultar-impresion">
                 <a href="compras.php" class="btn-login" style="width: auto; margin-top: 0; padding: 0.8rem 1.3rem; background-color: #10b981; color: white; font-weight: bold; text-decoration: none; display: inline-flex; align-items: center;">🧾 Cargar Factura de Compra</a>
+                <button class="btn-login" style="width: auto; margin-top: 0; padding: 0.8rem 1.3rem; background-color: #f59e0b; color: white; font-weight: bold;" onclick="abrirModalEntrada()">📦 Registrar Entrada / Lote</button>
                 <a href="kardex.php" class="btn-login" style="width: auto; margin-top: 0; padding: 0.8rem 1.3rem; background-color: #0284c7; color: white; font-weight: bold; text-decoration: none; display: inline-flex; align-items: center;">📊 Kardex por Producto</a>
                 <button class="btn-login" style="width: auto; margin-top: 0; padding: 0.8rem 1.3rem; background-color: #64748b; color: white; font-weight: bold;" onclick="imprimirCompleto()">🖨️ Imprimir Inventario</button>
             </div>
@@ -1138,8 +1152,33 @@ $q_libro_mermas = $conexion->query("
         </div>
     </div>
 
+    <!-- MODAL REGISTRAR ENTRADA / NUEVO LOTE -->
+    <div id="modal-entrada" class="modal-fondo ocultar-impresion" style="display: none;">
+        <div class="modal-caja" style="background: white; padding: 2rem; border-radius: 10px; max-width: 500px; width: 100%;">
+            <div class="modal-cabecera" style="display: flex; justify-content: space-between; align-items: center;">
+                <h3 style="margin: 0;">📦 Registrar Entrada / Nuevo Lote</h3>
+                <button class="btn-cerrar" onclick="cerrarModal('modal-entrada')" style="background: none; border: none; font-size: 1.2rem; cursor: pointer;">X</button>
+            </div>
+            <form id="form-entrada" action="registrar_entrada.php" method="POST" onsubmit="return validarFormularioEntrada()" style="margin-top: 1rem;">
+                <div class="grupo-form ac-wrap" style="margin-bottom: 1rem;">
+                    <label style="font-size: 0.85rem; font-weight: bold;">Buscar Producto (Código o Nombre) *</label>
+                    <input type="text" id="buscador-entrada" class="input-cliente" placeholder="🔍 Escribe código o nombre y selecciona..." autocomplete="off" oninput="filtrarProductosEntrada()" onfocus="filtrarProductosEntrada()" style="width: 100%; box-sizing: border-box; padding: 0.8rem;">
+                    <div id="lista-productos-entrada" class="ac-lista"></div>
+                    <input type="hidden" name="producto_id" id="producto-id-oculto">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; margin-bottom: 1rem;">
+                    <div><label style="font-size: 0.85rem; font-weight: bold;">Cantidad a Sumar *</label><input type="number" step="0.001" min="0.001" name="cantidad" id="entrada-cantidad" required placeholder="Ej: 10" style="width: 100%; box-sizing: border-box; padding: 0.75rem;"></div>
+                    <div><label style="font-size: 0.85rem; font-weight: bold; color: #ef4444;">Vencimiento del Lote</label><input type="date" name="fecha_vencimiento" id="entrada-vence" style="width: 100%; box-sizing: border-box; padding: 0.75rem;"></div>
+                </div>
+                <div class="grupo-form" style="margin-bottom: 1.5rem;"><label style="font-size: 0.85rem; font-weight: bold;">Observación (Proveedor / Factura)</label><input type="text" name="observacion" id="entrada-obs" placeholder="Ej: Factura #1234" style="width: 100%; box-sizing: border-box; padding: 0.8rem;"></div>
+                <button type="submit" id="btn-confirmar-entrada" class="btn-login" style="background-color: #f59e0b; color: white; width: 100%; padding: 0.8rem; margin: 0;">Confirmar Entrada</button>
+            </form>
+        </div>
+    </div>
+
     <script>
         const LOTES_POR_PRODUCTO = <?php echo json_encode($lotes_por_producto, JSON_UNESCAPED_UNICODE); ?>;
+        const PRODUCTOS_AC = <?php echo json_encode($productos_autocomplete, JSON_UNESCAPED_UNICODE); ?>;
         const TAMANO_PAGINA = 50;
         let paginaActual = 1;
         let filasCoincidentes = [];
@@ -1163,12 +1202,85 @@ $q_libro_mermas = $conexion->query("
         function abrirModal(id) { document.getElementById(id).style.display = 'flex'; }
         function cerrarModal(id) { document.getElementById(id).style.display = 'none'; }
 
+        function abrirModalEntrada() {
+            document.getElementById('buscador-entrada').value = '';
+            document.getElementById('producto-id-oculto').value = '';
+            document.getElementById('entrada-cantidad').value = '';
+            document.getElementById('entrada-vence').value = '';
+            document.getElementById('entrada-obs').value = '';
+            document.getElementById('lista-productos-entrada').style.display = 'none';
+            const btn = document.getElementById('btn-confirmar-entrada');
+            if (btn) { btn.disabled = false; btn.innerText = 'Confirmar Entrada'; }
+            abrirModal('modal-entrada');
+            setTimeout(() => document.getElementById('buscador-entrada').focus(), 80);
+        }
+
+        function filtrarProductosEntrada() {
+            const inp = document.getElementById('buscador-entrada');
+            const hid = document.getElementById('producto-id-oculto');
+            const lista = document.getElementById('lista-productos-entrada');
+            const q = inp.value.toLowerCase().trim();
+
+            hid.value = '';
+            const exacto = PRODUCTOS_AC.find(p => (p.codigo || '').toLowerCase() === q && q !== '');
+            if (exacto) hid.value = exacto.id;
+
+            const matches = PRODUCTOS_AC.filter(p =>
+                (p.codigo || '').toLowerCase().includes(q) ||
+                (p.nombre || '').toLowerCase().includes(q)
+            ).slice(0, 30);
+
+            lista.innerHTML = '';
+            if (matches.length === 0) {
+                lista.innerHTML = '<div style="padding:0.7rem; color:#64748b; text-align:center; font-size:0.85rem;">No se encontraron productos</div>';
+            } else {
+                matches.forEach(p => {
+                    const div = document.createElement('div');
+                    div.className = 'ac-item';
+                    div.innerHTML = `<span><strong>${p.nombre}</strong> <small style="color:#64748b;">(${p.codigo})</small></span><small style="color:#065f46; font-weight:bold;">Disp: ${p.stock}</small>`;
+                    div.onmousedown = function(e) {
+                        e.preventDefault();
+                        hid.value = p.id;
+                        inp.value = `${p.codigo} - ${p.nombre}`;
+                        lista.style.display = 'none';
+                        document.getElementById('entrada-cantidad').focus();
+                    };
+                    lista.appendChild(div);
+                });
+            }
+            lista.style.display = 'block';
+        }
+
+        document.addEventListener('click', function(e) {
+            if (!e.target.closest('.ac-wrap')) {
+                const l = document.getElementById('lista-productos-entrada');
+                if (l) l.style.display = 'none';
+            }
+        });
+
+        function validarFormularioEntrada() {
+            const pid = parseInt(document.getElementById('producto-id-oculto').value) || 0;
+            const cant = parseFloat(document.getElementById('entrada-cantidad').value) || 0;
+            if (pid <= 0) {
+                alert('⚠️ Por favor selecciona un producto de la lista desplegable.');
+                document.getElementById('buscador-entrada').focus();
+                return false;
+            }
+            if (cant <= 0) {
+                alert('⚠️ Ingresa una cantidad mayor a 0.');
+                return false;
+            }
+            const btn = document.getElementById('btn-confirmar-entrada');
+            if (btn) { btn.disabled = true; btn.innerText = 'Guardando...'; }
+            return true;
+        }
+
         function abrirModalLotes(prodId, nombreProd, unidad) {
             document.getElementById('titulo-lotes-prod').innerText = nombreProd;
             const lotes = LOTES_POR_PRODUCTO[prodId] || [];
             const cont = document.getElementById('contenido-lotes');
             if (lotes.length === 0) {
-                cont.innerHTML = '<p style="text-align:center; color:#64748b; padding:1rem;">No hay lotes individuales registrados aún. Al cargar una factura de compra aparecerán aquí.</p>';
+                cont.innerHTML = '<p style="text-align:center; color:#64748b; padding:1rem;">No hay lotes individuales registrados aún. Al cargar una factura de compra o registrar una entrada aparecerán aquí.</p>';
             } else {
                 let html = '<table class="tabla-libro"><thead><tr><th>Lote Fábrica</th><th>Cantidad</th><th>Vencimiento</th><th>Ingreso</th><th>Nota</th></tr></thead><tbody>';
                 const hoy = new Date().toISOString().split('T')[0];
